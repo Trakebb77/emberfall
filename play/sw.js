@@ -1,7 +1,7 @@
 // Emberfall service worker: cache-first so the installed app opens and plays with no connection.
 // Bump VERSION whenever the game changes so phones pick up the new build.
-const VERSION = 'emberfall-v3-20261212';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const VERSION = 'emberfall-v4-20261212';
+const SHELL = ['./', './index.html', './manifest.webmanifest', './install-prompt.js', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
