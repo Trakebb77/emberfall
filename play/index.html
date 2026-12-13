@@ -189,6 +189,26 @@ SKINS=SKINS.concat([
 /* Existing skins get their weapons here (Wraithlit stays unarmed, as painted). */
 var SKIN_GEAR={ember:{weapon:"sword"},frost:{weapon:"spear"},verdant:{weapon:"daggers"},abyss:{weapon:"staff"},rose:{weapon:"scythe"},storm:{weapon:"hammer"},aurum:{weapon:"sword"},void:{weapon:"scythe",wings:"crystal"},seraphim:{weapon:"staff"}};
 SKINS.forEach(function(s){var g=SKIN_GEAR[s.id];if(g){if(!s.weapon)s.weapon=g.weapon;if(!s.wings&&g.wings)s.wings=g.wings;}});
+/* ---- Angelic orders: each skin belongs to one order that sets its wing form, halo form and face detail ---- */
+var SKIN_ORDER={seraphim:"seraph",frost:"seraph",worldend:"seraph",abyss:"ophan",astral:"ophan",voidking:"ophan",verdant:"cherub",pale:"cherub",jade:"cherub",
+  gilded:"throne",goldcrown:"throne",sunforge:"throne",rose:"dominion",aurum:"dominion",moonwarden:"dominion",ember:"virtue",tidewalker:"virtue",starborne:"virtue",
+  storm:"power",glacier:"power",obsidian:"power",solarregent:"arch",crimsonsov:"arch",rosebloom:"arch",void:"fallen",nightbloom:"fallen",bloodmoon:"fallen",eclipse:"fallen",riftborn:"fallen"};
+var SKIN_LORE={seraphim:["Twin-Halo Seraphim","Six white wings and two halos. Burns without heat."],frost:["Frost Seraph","Six wings of rime and a halo of cold flame."],
+  worldend:["Worldender","Six wings of cinder. The last fire."],abyss:["Abyssal Ophan","Wheels within wheels, rimmed with open eyes."],
+  astral:["Astral Ophanim","Starlight turning in a wheel of watching eyes."],voidking:["Voidheart Ophan","A black wheel of violet eyes. It never blinks."],
+  verdant:["Verdant Cherub","Short leaf wings, rosy cheeks, an ancient guard."],pale:["Pale Cherub","Small cloud wings and a quiet star halo."],
+  jade:["Jade Cherub","Quick green wings and a ring of tiny stars."],gilded:["Gilded Throne","Gold slab wings over a burning wheel. Visor shut."],
+  goldcrown:["Crown Throne","A wheel of molten gold under heavy plated wings."],sunforge:["Sunforged Throne","Forge-lit plates and a wheel of embers."],
+  rose:["Rose Dominion","Tall folded wings, a crowned halo and a veil."],aurum:["Aurum Dominion","Narrow golden wings and a halo of spires."],
+  moonwarden:["Moonlit Dominion","Silver spires and a veil of pale moonlight."],ember:["Ember Virtue","Petal wings and a sunburst of rose-gold rays."],
+  tidewalker:["Tidewalker Virtue","Wave-petal wings under a halo of cold sunlight."],starborne:["Starborne Virtue","Silver petals and a ring of radiant needles."],
+  storm:["Stormcaller Power","Blade wings, one vast, one clipped. A broken halo."],glacier:["Glacier Power","Ice-blade wings and a cracked halo of frost."],
+  obsidian:["Obsidian Power","Black blade wings and armour that never fell."],solarregent:["Solar Archangel","Huge raised wings and a halo that is a blade."],
+  crimsonsov:["Crimson Archangel","Towering red wings and a halo forged as a sword."],rosebloom:["Rose Archangel","Great raised wings and a rose-gold blade overhead."],
+  void:["Void Fallen","One broken wing and a halo cracked and sunken."],nightbloom:["Nightbloom Fallen","Tattered violet wings and a tear that never dries."],
+  bloodmoon:["Crimson Fallen","Ragged red wings, torn and still burning."],eclipse:["Eclipse Fallen","The sun went dark behind it. Its halo is a scar."],
+  riftborn:["Riftborn Fallen","Ember-torn wings and a halo split by the rift."]};
+SKINS.forEach(function(s){var o=SKIN_ORDER[s.id];if(o){s.order=o;var l=SKIN_LORE[s.id];if(l){s.name=l[0];s.desc=l[1];}}});
 var RARS=[{n:"COMMON",c:"#9aa"},{n:"RARE",c:"#5ad2ff"},{n:"EPIC",c:"#a78bfa"},{n:"LEGENDARY",c:"#ffd700"},{n:"MYTHIC",c:"#ff5a7a"}];
 /* Shop order: rarity from lowest to highest, then price within each rarity. */
 SKINS.sort(function(a,b){return (a.rar||0)-(b.rar||0)||a.cost-b.cost;});
@@ -2447,9 +2467,9 @@ function renderAngel(s,flap,bob,tt){
   ctx.fillStyle=au;ctx.beginPath();ctx.arc(0,-8,34,0,7);ctx.fill();
   // ---- WINGS: painted like the reference — tall arches, soft feathers ----
   drawTierAura(s.rar||0,bob,tt,s.halo||s.accent);
-  drawWing(-1,s.wingD,shade(s.wingD,34),flap,tt,s.wings);
-  drawWing(1,s.wingL,shade(s.wingL,-30),flap,tt,s.wings);
-  if(s.ring)drawOphanim(bob,tt,s.halo,s.accent);
+  if(s.order)drawOrderWings(s,flap,bob,tt);else drawWing(-1,s.wingD,shade(s.wingD,34),flap,tt,s.wings);
+  if(!s.order)drawWing(1,s.wingL,shade(s.wingL,-30),flap,tt,s.wings);
+  if(s.ring&&!s.order)drawOphanim(bob,tt,s.halo,s.accent);
   // ---- ROBE: dark outer drape, cream under-layer at the chest V ----
   ctx.fillStyle=s.robe;
   ctx.beginPath();ctx.moveTo(-9,-11+bob);
@@ -2501,6 +2521,7 @@ function renderAngel(s,flap,bob,tt){
   drawWeapon(s.weapon,s.accent,tt);
   // ---- HALO: thin gold-leaf ring (+ second ring for the Mythic skin) ----
   var hg=Math.sin(tt*3)*0.5;
+  if(s.order){drawOrderFront(s,bob,tt,hg);ctx.globalAlpha=1;return;}
   ctx.strokeStyle=s.halo;ctx.lineWidth=1.8;
   ctx.globalAlpha=.9;
   ctx.beginPath();ctx.ellipse(0,-31.5+bob+hg,11,3.6,0,0,7);ctx.stroke();
@@ -2508,6 +2529,156 @@ function renderAngel(s,flap,bob,tt){
   ctx.beginPath();ctx.ellipse(0,-31.5+bob+hg,11,3.6,0,0,7);ctx.stroke();
   if(s.special==="twinhalo"){ctx.globalAlpha=.8;ctx.lineWidth=1.4;
     ctx.beginPath();ctx.ellipse(0,-36+bob-hg,8,2.6,0,0,7);ctx.stroke();}
+  ctx.globalAlpha=1;
+}
+/* ===== ANGELIC ORDERS: wing and halo forms (Seraphim, Ophanim, Cherubim, Thrones, Dominions, Virtues, Powers, Archangels, Fallen) ===== */
+var OW={};
+OW.cherub=function(side,base,tip,f,tt){
+  for(var k=0;k<2;k++){ctx.save();ctx.translate(5,-8+k*6);ctx.rotate(-.55+k*.95+Math.sin(tt*5+k)*.07);
+    ctx.fillStyle=k?shade(base,-14):base;ctx.beginPath();ctx.ellipse(12,0,16-k*2,9-k,0,0,7);ctx.fill();
+    ctx.strokeStyle=tip;ctx.lineWidth=1.2;ctx.stroke();
+    ctx.strokeStyle=hexToA(tip,.5);ctx.lineWidth=.7;
+    for(var q=0;q<3;q++){ctx.beginPath();ctx.moveTo(5+q*4,-4);ctx.quadraticCurveTo(7+q*4,0,5+q*4,4);ctx.stroke();}
+    ctx.restore();}
+};
+OW.throne=function(side,base,tip,f,tt){
+  for(var L=2;L>=0;L--){
+    ctx.fillStyle=shade(base,-L*14);ctx.beginPath();
+    ctx.moveTo(4,-14+L*5);ctx.lineTo(30-L*3,-32+L*8-f);ctx.lineTo(37-L*3,-8+L*8);ctx.lineTo(27-L*3,11+L*3);ctx.lineTo(6,6+L*3);ctx.closePath();ctx.fill();
+    ctx.strokeStyle=tip;ctx.lineWidth=1.3;ctx.stroke();
+    ctx.fillStyle=tip;ctx.beginPath();ctx.arc(24-L*3,-16+L*9,1.4,0,7);ctx.fill();ctx.beginPath();ctx.arc(14,-6+L*8,1.2,0,7);ctx.fill();}
+};
+OW.dominion=function(side,base,tip,f,tt){
+  /* upright lance-feathers held close to the body, like folded spires */
+  var lens=[60,52,44,34],angs=[-1.42,-1.2,-.98,-.74];
+  for(var i=3;i>=0;i--){ctx.save();ctx.translate(5,-6);ctx.rotate(angs[i]+Math.sin(tt*1.5+i)*.015);
+    ctx.fillStyle=i%2?shade(base,-18):base;ctx.beginPath();ctx.moveTo(0,-4.2);ctx.lineTo(lens[i]*.8,-3.4);ctx.lineTo(lens[i],0);ctx.lineTo(lens[i]*.8,3.4);ctx.lineTo(0,4.2);ctx.closePath();ctx.fill();
+    ctx.strokeStyle=hexToA(tip,.95);ctx.lineWidth=1.1;ctx.stroke();
+    ctx.strokeStyle=hexToA(tip,.5);ctx.lineWidth=.7;ctx.beginPath();ctx.moveTo(4,0);ctx.lineTo(lens[i]-4,0);ctx.stroke();ctx.restore();}
+};
+OW.virtue=function(side,base,tip,f,tt){
+  for(var p=0;p<5;p++){var a=-1.6+p*.42+Math.sin(tt*2+p)*.03;
+    ctx.save();ctx.translate(5,-8);ctx.rotate(a);
+    ctx.fillStyle=p%2?shade(base,-12):base;ctx.beginPath();ctx.ellipse(15,0,16,4.8,0,0,7);ctx.fill();
+    ctx.strokeStyle=tip;ctx.lineWidth=1;ctx.stroke();
+    ctx.strokeStyle=hexToA(tip,.5);ctx.beginPath();ctx.moveTo(3,0);ctx.lineTo(28,0);ctx.stroke();ctx.restore();}
+};
+OW.power=function(side,base,tip,f,tt){
+  var big=side===1,nb=big?6:3;
+  for(var b=0;b<nb;b++){var len=big?(54-b*4):(24-b*3);
+    ctx.save();ctx.translate(4,-8);ctx.rotate(-.95+b*(big?.27:.34));
+    ctx.fillStyle=b%2?shade(base,-14):base;ctx.beginPath();ctx.moveTo(0,-2.5);ctx.lineTo(len,0);ctx.lineTo(0,3.5);ctx.closePath();ctx.fill();
+    ctx.strokeStyle=tip;ctx.lineWidth=1;ctx.stroke();ctx.restore();}
+  if(!big){ctx.strokeStyle=hexToA(tip,.8);ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(8,-24);ctx.lineTo(14,-34);ctx.lineTo(11,-40);ctx.stroke();}
+};
+OW.arch=function(side,base,tip,f,tt){
+  /* huge wings swept up and OUT, far wider than any other order */
+  ctx.save();ctx.translate(3,-8);ctx.scale(.8,.8);ctx.translate(-3,8);
+  for(var L=2;L>=0;L--){var tx=58-L*9,ty=-62+L*10-f;
+    ctx.fillStyle=L?shade(base,-L*12):base;ctx.beginPath();ctx.moveTo(3,-8);
+    ctx.bezierCurveTo(8,-30,30,-58,tx,ty);ctx.bezierCurveTo(64-L*8,-40,58-L*7,-12,38-L*3,4+L*4);
+    for(var q=0;q<4;q++){ctx.quadraticCurveTo(32-L*3-q*7,10+L*4+(q%2?1:5),26-L*3-q*7,6+L*4);}
+    ctx.lineTo(3,-8);ctx.closePath();ctx.fill();
+    ctx.strokeStyle=hexToA(tip,.95);ctx.lineWidth=1.3;ctx.stroke();}
+  ctx.restore();
+};
+OW.fallen=function(side,base,tip,f,tt){
+  ctx.fillStyle=base;ctx.beginPath();ctx.moveTo(3,-8);
+  if(side===-1){ /* the broken wing: snapped off short, one bone showing */
+    ctx.lineTo(10,-30);ctx.lineTo(15,-27);ctx.lineTo(19,-40);ctx.lineTo(23,-31);ctx.lineTo(27,-36);ctx.lineTo(25,-14);ctx.quadraticCurveTo(18,0,9,6);
+    ctx.closePath();ctx.fill();ctx.strokeStyle=tip;ctx.lineWidth=1.2;ctx.stroke();
+    ctx.strokeStyle="#e9e2d0";ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(19,-40);ctx.lineTo(23,-52);ctx.stroke();
+  }else{ /* the skeletal wing: bare finger-bones, membrane torn away between them */
+    var tp=[[44,-44-f],[50,-24],[42,-4],[28,10]];
+    ctx.strokeStyle="#e9e2d0";ctx.lineWidth=2.4;
+    for(var b=0;b<4;b++){ctx.beginPath();ctx.moveTo(5,-9);ctx.quadraticCurveTo((5+tp[b][0])/2,(tp[b][1]-9)/2-6,tp[b][0],tp[b][1]);ctx.stroke();}
+    ctx.fillStyle=base;
+    for(var m=0;m<1;m++){ctx.beginPath();ctx.moveTo(5,-9);ctx.lineTo(tp[m][0],tp[m][1]);
+      ctx.lineTo((tp[m][0]+tp[m+1][0])/2-6,(tp[m][1]+tp[m+1][1])/2+8);ctx.lineTo(tp[m+1][0],tp[m+1][1]);ctx.closePath();ctx.fill();
+      ctx.strokeStyle=tip;ctx.lineWidth=1;ctx.stroke();}
+    ctx.fillStyle=tip;for(var d=0;d<3;d++){ctx.beginPath();ctx.arc(tp[d][0],tp[d][1],1.5,0,7);ctx.fill();}
+  }
+};
+OW.seraph=function(side,base,tip,f,tt){
+  /* six wings: lower pair sweeps down, middle pair spreads, upper pair folds up over the face */
+  var sets=[[1.15,40,6.5,0],[.3,56,8,1],[-.55,46,7,2]];
+  for(var i=0;i<3;i++){var st=sets[i];
+    for(var r=1;r<2;r++){ctx.save();ctx.translate(4,-8+(i-1)*3);ctx.rotate(st[0]+Math.sin(tt*2.2+i)*.025);
+      ctx.fillStyle=i===1?base:shade(base,i?-26:-12);ctx.beginPath();ctx.moveTo(0,-st[2]*.5);
+      ctx.quadraticCurveTo(st[1]*.6,-st[2]*1.3,st[1]-r*5,0);ctx.quadraticCurveTo(st[1]*.6,st[2]*1.1,0,st[2]*.5);ctx.closePath();ctx.fill();
+      ctx.strokeStyle=hexToA(tip,.95);ctx.lineWidth=1.1;ctx.stroke();ctx.strokeStyle=hexToA(tip,.5);ctx.lineWidth=.7;ctx.beginPath();ctx.moveTo(3,0);ctx.lineTo(st[1]-6,0);ctx.stroke();ctx.restore();}}
+};
+OW.ophan=function(side,base,tip,f,tt){}; /* ophanim have no wings: the wheels are drawn once, in drawOrderWings */
+function lumOf(c){var m=c.charAt(0)==="#"?[parseInt(c.substr(1,2),16),parseInt(c.substr(3,2),16),parseInt(c.substr(5,2),16)]:(c.match(/\d+/g)||[128,128,128]).map(Number);return m[0]*.3+m[1]*.59+m[2]*.11;}
+function drawOrderWings(s,flap,bob,tt){
+  var f=flap*.4,o=s.order;
+  if(o==="ophan"){
+    ctx.save();ctx.translate(0,-8+bob);
+    var rings=[[36,0,.5,s.wingL],[27,1.05,-.7,s.wingD],[19,2.1,.9,s.wingL]];
+    for(var i=0;i<3;i++){var R=rings[i];ctx.save();ctx.rotate(R[1]+tt*R[2]*.5);
+      var col=lumOf(R[3])<80?s.halo:R[3];
+      ctx.shadowColor=col;ctx.shadowBlur=8;ctx.strokeStyle=hexToA(col,.9);ctx.lineWidth=3.4-i*.6;
+      ctx.beginPath();ctx.ellipse(0,0,R[0],R[0]*.38,0,0,7);ctx.stroke();ctx.shadowBlur=0;
+      for(var e=0;e<5+i*2;e++){var a=e/(5+i*2)*6.283,ex=Math.cos(a)*R[0],ey=Math.sin(a)*R[0]*.38;
+        ctx.fillStyle="#fff";ctx.beginPath();ctx.ellipse(ex,ey,3.2,2.2,0,0,7);ctx.fill();
+        ctx.fillStyle=s.accent;ctx.beginPath();ctx.arc(ex,ey,1.2,0,7);ctx.fill();}
+      ctx.restore();}
+    ctx.restore();return;}
+  var fn=OW[o];if(!fn)return;
+  for(var sd=-1;sd<=1;sd+=2){
+    var base=sd<0?s.wingD:s.wingL;if(lumOf(base)<55)base=shade(base,40); /* dark wings stay readable on a dark backdrop */
+    var tip=lumOf(base)<90?(sd<0?s.halo:s.accent):shade(base,-45);
+    ctx.save();ctx.scale(sd,1);
+    var ag=ctx.createRadialGradient(22,-24,4,22,-24,40);ag.addColorStop(0,hexToA(tip,.28));ag.addColorStop(1,"rgba(0,0,0,0)");
+    ctx.fillStyle=ag;ctx.beginPath();ctx.arc(22,-24,40,0,7);ctx.fill();
+    ctx.translate(0,bob*.4);fn(sd,base,tip,f,tt);ctx.restore();}
+}
+/* halo + face marks per order (replaces the shared halo for ordered skins) */
+function drawOrderFront(s,bob,tt,hg){
+  var o=s.order,hy=-31.5+bob+hg,y=-17+bob,hl=s.halo,ac=s.accent;
+  ctx.lineCap="round";
+  function ring(cy,rx,ry,w,a){ctx.strokeStyle=hl;ctx.globalAlpha=a;ctx.lineWidth=w;ctx.beginPath();ctx.ellipse(0,cy,rx,ry,0,0,7);ctx.stroke();}
+  if(o==="seraph"){ring(hy,11,3.6,1.8,.9);ring(hy,11,3.6,3.8,.3);
+    ctx.fillStyle=hl;for(var i=0;i<9;i++){var a=Math.PI+i*Math.PI/8,fx=Math.cos(a)*11,fy=hy+Math.sin(a)*3.6;
+      ctx.globalAlpha=.55+.4*Math.sin(tt*6+i);ctx.beginPath();ctx.moveTo(fx-1.2,fy);ctx.quadraticCurveTo(fx,fy-5-Math.sin(tt*7+i)*1.5,fx+1.2,fy);ctx.fill();}
+    if(s.special==="twinhalo")ring(hy-5-hg,8,2.6,1.4,.8);
+    ctx.strokeStyle=ac;ctx.globalAlpha=.9;ctx.lineWidth=1.1;ctx.beginPath();ctx.moveTo(0,y-6);ctx.lineTo(0,y+2);ctx.stroke();
+  }else if(o==="ophan"){ring(hy+2,7,2.4,1.4,.8);
+    for(var e=0;e<3;e++){var ex=[-3.2,3.2,0][e],ey=y+[-4,-4,4][e];ctx.globalAlpha=1;
+      ctx.fillStyle="#fff";ctx.beginPath();ctx.ellipse(ex,ey,2.3,1.6,0,0,7);ctx.fill();ctx.fillStyle=ac;ctx.beginPath();ctx.arc(ex,ey,.9,0,7);ctx.fill();}
+  }else if(o==="cherub"){ring(hy+3,7,2.2,1.5,.95);
+    for(var k=0;k<5;k++){var a=tt*1.6+k*1.257,sx=Math.cos(a)*13,sy=hy-3+Math.sin(a)*3;ctx.globalAlpha=.9;ctx.fillStyle=hl;
+      ctx.beginPath();ctx.moveTo(sx,sy-2);ctx.lineTo(sx+.8,sy-.5);ctx.lineTo(sx+2,sy);ctx.lineTo(sx+.8,sy+.5);ctx.lineTo(sx,sy+2);ctx.lineTo(sx-.8,sy+.5);ctx.lineTo(sx-2,sy);ctx.lineTo(sx-.8,sy-.5);ctx.closePath();ctx.fill();}
+    ctx.globalAlpha=.55;ctx.fillStyle="#ff9ab0";ctx.beginPath();ctx.arc(-4.5,y+3,1.8,0,7);ctx.fill();ctx.beginPath();ctx.arc(4.5,y+3,1.8,0,7);ctx.fill();
+  }else if(o==="throne"){ring(hy,12,4,3.2,.95);ring(hy,8,2.6,1.6,.9);
+    ctx.globalAlpha=1;ctx.fillStyle="rgba(6,2,10,.9)";ctx.fillRect(-7,y-3,14,2.6);ctx.fillStyle=ac;ctx.globalAlpha=.9;ctx.fillRect(-6,y-2.3,12,.9);
+  }else if(o==="dominion"){ring(hy+1,11,3.4,1.6,.9);
+    ctx.fillStyle=hl;ctx.globalAlpha=1;for(var j=0;j<7;j++){var a2=Math.PI+j*Math.PI/6,sx2=Math.cos(a2)*11,sy2=hy+1+Math.sin(a2)*3.4,h=(j%2?5:8);
+      ctx.beginPath();ctx.moveTo(sx2-1.5,sy2);ctx.lineTo(sx2,sy2-h);ctx.lineTo(sx2+1.5,sy2);ctx.closePath();ctx.fill();}
+    ctx.globalAlpha=.5;ctx.fillStyle=s.maskL;ctx.beginPath();ctx.moveTo(-8,y+1);ctx.quadraticCurveTo(0,y+5,8,y+1);ctx.lineTo(8,y+9);ctx.quadraticCurveTo(0,y+6,-8,y+9);ctx.closePath();ctx.fill();
+  }else if(o==="virtue"){
+    ctx.strokeStyle=hl;ctx.lineWidth=1.4;for(var r2=0;r2<14;r2++){var a3=r2*Math.PI/7+tt*.3,l1=9,l2=(r2%2?14:18);ctx.globalAlpha=.55+.35*Math.sin(tt*4+r2);
+      ctx.beginPath();ctx.moveTo(Math.cos(a3)*l1,hy-2+Math.sin(a3)*l1*.5);ctx.lineTo(Math.cos(a3)*l2,hy-2+Math.sin(a3)*l2*.5);ctx.stroke();}
+    ring(hy-2,8,2.8,1.8,.95);
+  }else if(o==="power"){
+    ctx.strokeStyle=hl;ctx.lineWidth=1.9;ctx.globalAlpha=.95;
+    ctx.beginPath();ctx.ellipse(0,hy,11,3.6,-.1,.35,Math.PI*1.05);ctx.stroke();
+    ctx.beginPath();ctx.ellipse(0,hy,11,3.6,-.1,Math.PI*1.2,Math.PI*1.85);ctx.stroke();
+    ctx.fillStyle=hl;ctx.beginPath();ctx.moveTo(10,hy-2);ctx.lineTo(13,hy-5);ctx.lineTo(12,hy);ctx.closePath();ctx.fill();
+    ctx.fillStyle="rgba(6,2,10,.9)";ctx.fillRect(-7,y-4,14,1.9);ctx.fillStyle=ac;ctx.fillRect(-6,y-3.6,12,.8);
+  }else if(o==="arch"){
+    var by=hy-8+Math.sin(tt*2)*1;ctx.globalAlpha=1;
+    ctx.save();ctx.shadowColor=hl;ctx.shadowBlur=9;ctx.fillStyle=hl;ctx.beginPath();ctx.moveTo(0,by-15);ctx.lineTo(3.2,by-1);ctx.lineTo(0,by+3);ctx.lineTo(-3.2,by-1);ctx.closePath();ctx.fill();ctx.restore();
+    ctx.fillStyle="#fff";ctx.globalAlpha=.8;ctx.fillRect(-.5,by-13,1,13);
+    ctx.fillStyle=ac;ctx.globalAlpha=1;ctx.fillRect(-6,by+3,12,1.8);
+    ring(hy+3,8,2.6,1.2,.6);
+  }else if(o==="fallen"){
+    var fy=hy+3;ctx.save();ctx.translate(0,fy);ctx.rotate(.22);ctx.strokeStyle=hl;ctx.lineWidth=1.8;ctx.globalAlpha=.85;
+    ctx.beginPath();ctx.ellipse(0,0,11,3.6,0,.55,Math.PI*1.35);ctx.stroke();
+    ctx.beginPath();ctx.ellipse(0,0,11,3.6,0,Math.PI*1.5,Math.PI*1.95);ctx.stroke();ctx.restore();
+    ctx.globalAlpha=.9;ctx.strokeStyle=ac;ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(-3.2,y-3);ctx.quadraticCurveTo(-4,y+4,-3.4,y+8+Math.sin(tt*3)*.8);ctx.stroke();
+    ctx.fillStyle=ac;ctx.beginPath();ctx.arc(-3.4,y+9+Math.sin(tt*3)*.8,1,0,7);ctx.fill();
+  }
   ctx.globalAlpha=1;
 }
 function drawWeapon(kind,accent,tt){
@@ -3961,7 +4132,7 @@ function drawShopLand(){
     var owned=SAVE.owned.indexOf(s.id)>=0,eq=SAVE.equipped===s.id,rw=W-32-14,rc=RARS[s.rar||0].c;
     rrect(16,y,rw,S.rowH,14);ctx.fillStyle=eq?"#28200c":"#0a0614";ctx.fill();
     ctx.strokeStyle=rc;ctx.lineWidth=1.5+(s.rar||0)*0.6;rrect(16,y,rw,S.rowH,14);ctx.stroke();
-    ctx.save();rrect(18,y+2,150,S.rowH-4,12);ctx.clip();drawHeroPreview(93,y+S.rowH/2+6,s,1.25);ctx.restore();
+    ctx.save();rrect(18,y+2,150,S.rowH-4,12);ctx.clip();drawHeroPreview(95,y+S.rowH/2+9,s,1.3);ctx.restore();
     var tx=184,tw=rw-220-tx-40;
     ctx.textAlign="left";ctx.fillStyle="#f3edff";fitFont(s.name,16,true,tw);ctx.fillText(s.name,tx,y+36);
     ctx.fillStyle=eq?"#ffd700":(owned?"#7aff9a":rc);ctx.font=UF(10.5,true);
