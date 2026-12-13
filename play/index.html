@@ -1332,7 +1332,7 @@ function killEnemy(e){
     G.killTarget=G.kills+60+G.act*12;
     G.storyIdx=G.act-1;
     rollLayout();rollHazards();rollModifiers();
-    G.hero.x=1200;G.hero.y=900;G.cam.x=clamp(1200-W/2,0,2400-W);G.cam.y=clamp(900-H/2,0,1800-H);
+    G.hero.x=1200;G.hero.y=900;G.cam.x=1200-W/2;G.cam.y=900-H/2;
     SAVE.chron=Math.max(SAVE.chron||0,G.act);saveWrite();
     saveCheckpoint();
     questBossSeal();
@@ -1404,7 +1404,7 @@ function update(dt){
   h.x=clamp(h.x,52,2400-52);h.y=clamp(h.y,52,1800-52);
   /* interior walls block the hero (slide, not stick) */
   if(wallHit(h.x,h.y,h.r)){ if(!wallHit(h.x-6,h.y,h.r))h.x-=140*dt; else if(!wallHit(h.x+6,h.y,h.r))h.x+=140*dt; else if(!wallHit(h.x,h.y-6,h.r))h.y-=140*dt; else h.y+=140*dt; }
-  G.cam.x=clamp(h.x-W/2,0,Math.max(0,2400-W));G.cam.y=clamp(h.y-H/2,0,Math.max(0,1800-H));
+  G.cam.x=h.x-W/2;G.cam.y=h.y-H/2; /* CORNER FIX: no clamp, the hero stays screen-centre where no HUD panel reaches */
   if(ml>.1)h.face=Math.atan2(my,mx);
   if(G.keys[" "]&&!G.mouse.down&&!G.joy.active)G.fireTouch=true;
 
@@ -2031,15 +2031,32 @@ function drawWalls(th,t){
   var wallCol={choir:"#171022",drowned:"#041a22",gilded:"#1c1206",static:"#121216",stair:"#1c0609",source:"#d8c89a"}[d]||"#171022";
   var trim={choir:"rgba(139,92,246,.45)",drowned:"rgba(60,200,220,.45)",gilded:"rgba(255,215,0,.6)",static:"rgba(200,200,230,.4)",stair:"rgba(255,110,50,.6)",source:"rgba(200,160,60,.7)"}[d];
   ctx.fillStyle=wallCol;ctx.fillRect(0,0,2400,TH);ctx.fillRect(0,1800-TH,2400,TH);ctx.fillRect(0,0,TH,1800);ctx.fillRect(2400-TH,0,TH,1800);
+  ctx.fillStyle=brickPat(wallCol,d==="source");ctx.fillRect(0,0,2400,TH);ctx.fillRect(0,1800-TH,2400,TH);ctx.fillRect(0,0,TH,1800);ctx.fillRect(2400-TH,0,TH,1800);
   // lit inner face of the wall (so the boundary reads even under the vignette), then the trim line
   ctx.fillStyle="rgba(255,255,255,.08)";ctx.fillRect(TH-8,TH-8,2400-TH*2+16,8);ctx.fillRect(TH-8,TH-8,8,1800-TH*2+16);
   ctx.fillStyle="rgba(0,0,0,.45)";ctx.fillRect(TH,1800-TH-6,2400-TH*2,6);ctx.fillRect(2400-TH-6,TH,6,1800-TH*2);
-  ctx.strokeStyle=trim;ctx.lineWidth=3;ctx.strokeRect(TH-1,TH-1,2400-TH*2+2,1800-TH*2+2);
+  ctx.strokeStyle="rgba(0,0,0,.6)";ctx.lineWidth=5;ctx.strokeRect(TH,TH,2400-TH*2,1800-TH*2);ctx.strokeStyle=trim;ctx.lineWidth=1.5;ctx.strokeRect(TH-1.5,TH-1.5,2400-TH*2+3,1800-TH*2+3);
   var sh=ctx.createLinearGradient(0,TH,0,TH+40);sh.addColorStop(0,"rgba(0,0,0,.5)");sh.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=sh;ctx.fillRect(TH,TH,2400-TH*2,40);
   // wall blocks / pilasters every 120px
   ctx.fillStyle="rgba(0,0,0,.35)";
   for(var x=0;x<2400;x+=120){ctx.fillRect(x,0,2,TH);ctx.fillRect(x,1800-TH,2,TH);}
   for(var y=0;y<1800;y+=120){ctx.fillRect(0,y,TH,2);ctx.fillRect(2400-TH,y,TH,2);}
+  /* corner pillars: a squared stone post, bevelled, topped with a lit brazier bowl */
+  var pc=[[0,0],[2400,0],[0,1800],[2400,1800]];
+  for(var ci=0;ci<4;ci++){var cx0=pc[ci][0],cy0=pc[ci][1],S=TH*1.5;
+    ctx.fillStyle="rgba(0,0,0,.45)";ctx.fillRect(cx0-S/2+(cx0?-7:7),cy0-S/2+(cy0?-7:7),S,S);
+    ctx.fillStyle=d==="source"?"#a89868":"#4a3d60";ctx.fillRect(cx0-S/2,cy0-S/2,S,S);ctx.strokeStyle="rgba(0,0,0,.7)";ctx.lineWidth=3;ctx.strokeRect(cx0-S/2,cy0-S/2,S,S);
+    ctx.fillStyle="rgba(255,255,255,.18)";ctx.fillRect(cx0-S/2,cy0-S/2,S,4);ctx.fillRect(cx0-S/2,cy0-S/2,4,S);
+    ctx.fillStyle="rgba(0,0,0,.45)";ctx.fillRect(cx0-S/2,cy0+S/2-4,S,4);ctx.fillRect(cx0+S/2-4,cy0-S/2,4,S);
+    ctx.fillStyle="rgba(0,0,0,.35)";ctx.fillRect(cx0-S/2+9,cy0-S/2+9,S-18,S-18);
+    var cf=.8+.2*Math.sin(t*8+ci*2);
+    var cg=ctx.createRadialGradient(cx0,cy0,2,cx0,cy0,110);cg.addColorStop(0,"rgba(255,170,70,"+.45*cf+")");cg.addColorStop(1,"rgba(255,170,70,0)");
+    ctx.fillStyle=cg;ctx.fillRect(cx0-110,cy0-110,220,220);
+    ctx.fillStyle="#0c0806";ctx.beginPath();ctx.arc(cx0,cy0,13,0,7);ctx.fill();
+    ctx.strokeStyle="#5a4630";ctx.lineWidth=3;ctx.beginPath();ctx.arc(cx0,cy0,13,0,7);ctx.stroke();
+    ctx.fillStyle="#ff8a2a";ctx.beginPath();ctx.ellipse(cx0,cy0-3,8,8+cf*5,0,0,7);ctx.fill();
+    ctx.fillStyle="#ffd27a";ctx.beginPath();ctx.ellipse(cx0,cy0-2,4.5,5+cf*3,0,0,7);ctx.fill();
+    ctx.fillStyle="#fff6d8";ctx.beginPath();ctx.ellipse(cx0,cy0,2,3,0,0,7);ctx.fill();}
   // wall-mounted lights every 240px (torches / lanterns / neon / sconces), animated
   for(var i=0;i<10;i++){var lx=120+i*240;
     wallLight(d,lx,TH,0,t+i);wallLight(d,lx,1800-TH,1,t+i*1.3);
@@ -2047,16 +2064,19 @@ function drawWalls(th,t){
   }
 }
 function wallLight(d,x,y,side,t){
-  var fl=0.75+0.25*Math.sin(t*7),col;
-  if(d==="choir"||d==="stair")col="rgba(255,150,60,";
-  else if(d==="drowned")col="rgba(80,220,230,";
-  else if(d==="gilded")col="rgba(255,220,120,";
-  else if(d==="static")col=(Math.sin(t*13)>0.7)?"rgba(255,255,255,":"rgba(140,140,180,";
-  else col="rgba(255,250,220,";
-  var g=ctx.createRadialGradient(x,y,2,x,y,70);g.addColorStop(0,col+(0.45*fl)+")");g.addColorStop(1,col+"0)");
-  ctx.fillStyle=g;ctx.fillRect(x-70,y-70,140,140);
-  ctx.fillStyle="rgba(40,30,30,.95)";ctx.fillRect(x-3,y-8,6,12);
-  ctx.fillStyle=col+"1)";ctx.beginPath();ctx.ellipse(x,y-9,3.5,5+fl*2,0,0,7);ctx.fill();
+  var fl=0.75+0.25*Math.sin(t*7),col,hx;
+  if(d==="choir"||d==="stair"){col="rgba(255,150,60,";hx="#ff9a3c";}
+  else if(d==="drowned"){col="rgba(80,220,230,";hx="#50dce6";}
+  else if(d==="gilded"){col="rgba(255,220,120,";hx="#ffdc78";}
+  else if(d==="static"){col=(Math.sin(t*13)>0.7)?"rgba(255,255,255,":"rgba(140,140,180,";hx="#c8c8e6";}
+  else{col="rgba(255,250,220,";hx="#ffcf80";}
+  /* sconce sits INSIDE the wall band (y/x moved half the wall thickness outward) so it is mounted on the brick */
+  var ox=side===2?-17:side===3?17:0,oy=side===0?-17:side===1?17:0,wx=x+ox,wy=y+oy;
+  var g=ctx.createRadialGradient(wx,wy,2,wx,wy,64);g.addColorStop(0,col+(0.40*fl)+")");g.addColorStop(1,col+"0)");
+  ctx.fillStyle=g;ctx.fillRect(wx-64,wy-64,128,128);
+  ctx.fillStyle="#1a1210";ctx.fillRect(wx-5,wy-2,10,13);ctx.fillStyle="#3a2a20";ctx.fillRect(wx-4,wy-1,8,3);ctx.fillStyle="#0c0806";ctx.fillRect(wx-1,wy+8,2,5);
+  ctx.fillStyle=hx;ctx.beginPath();ctx.ellipse(wx,wy-5,3.2,5+fl*2.4,0,0,7);ctx.fill();
+  ctx.fillStyle="rgba(255,255,235,.9)";ctx.beginPath();ctx.ellipse(wx,wy-3.5,1.4,2.8,0,0,7);ctx.fill();
 }
 var DECOR_LIST=null;
 function drawZoneDecor(cam){
@@ -2205,6 +2225,81 @@ function drawAmbient(th,t,rcam){
     var ea=.35+.35*Math.sin(t*3+e2*1.7);glow(ex,ey,5+hash1(e2*2.9)*5,emC,ea);
   }
 }
+
+/* ---------- WORLD EDGE (corner fix): the arena wall continues outward as masonry, fading into darkness ---------- */
+var BRICK={};
+var WALLCOL={choir:"#171022",drowned:"#041a22",gilded:"#1c1206",static:"#121216",stair:"#1c0609",source:"#d8c89a"};
+function brickPat(col,bright){
+  var k=col;if(BRICK[k])return BRICK[k];
+  var c=document.createElement("canvas");c.width=120;c.height=60;var g=c.getContext("2d");
+  g.fillStyle=col;g.fillRect(0,0,120,60);
+  /* two courses of 60x30 blocks, second course offset by half a block */
+  for(var r=0;r<2;r++)for(var i=-1;i<3;i++){
+    var x0=i*60+(r?30:0),y0=r*30,v=hash1(r*9+i*4+3);
+    g.fillStyle=bright?"rgba(0,0,0,"+(.02+v*.07)+")":"rgba(255,255,255,"+(.025+v*.05)+")";g.fillRect(x0+1,y0+1,58,28);
+    g.fillStyle=bright?"rgba(255,255,255,.35)":"rgba(255,255,255,.10)";g.fillRect(x0+1,y0+1,58,2);
+    g.fillStyle="rgba(0,0,0,.38)";g.fillRect(x0+1,y0+27,58,2);
+    g.fillStyle="rgba(0,0,0,.30)";g.fillRect(x0+58,y0+1,2,28);
+  }
+  g.fillStyle="rgba(0,0,0,.45)";g.fillRect(0,0,120,1);g.fillRect(0,30,120,1);
+  BRICK[k]=ctx.createPattern(c,"repeat");return BRICK[k];
+}
+var EDGE_CACHE={},EDGE_R=320;
+function mixHex(hex,rgb,a){
+  var n=parseInt(hex.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;
+  return "rgb("+Math.round(r+(rgb[0]-r)*a)+","+Math.round(g+(rgb[1]-g)*a)+","+Math.round(b+(rgb[2]-b)*a)+")";
+}
+function edgeStrips(th){
+  /* Tiles that fade from brick (at the arena) to ONE opaque far colour at depth R.
+     Edge tiles repeat along each wall; four radial corner pieces fill the diagonals; everything beyond R is the far colour. */
+  var key=th.decor;if(EDGE_CACHE[key])return EDGE_CACHE[key];
+  var br=!!th.bright,col=WALLCOL[th.decor]||"#171022",R=EDGE_R;
+  var farCol=br?mixHex(col,[40,28,10],.6):mixHex(col,[2,0,8],.8);
+  function tile(w,h,gx0,gy0,gx1,gy1){
+    var c=document.createElement("canvas");c.width=w;c.height=h;var g=c.getContext("2d");
+    g.fillStyle=brickPat2(g,col,br);g.fillRect(0,0,w,h);
+    var gr=g.createLinearGradient(gx0,gy0,gx1,gy1);gr.addColorStop(0,"rgba(0,0,0,0)");gr.addColorStop(1,farCol);g.fillStyle=gr;g.fillRect(0,0,w,h);
+    return c;
+  }
+  function corner(cx,cy){
+    var c=document.createElement("canvas");c.width=R;c.height=R;var g=c.getContext("2d");
+    g.fillStyle=brickPat2(g,col,br);g.fillRect(0,0,R,R);
+    var gr=g.createRadialGradient(cx,cy,0,cx,cy,R);gr.addColorStop(0,"rgba(0,0,0,0)");gr.addColorStop(1,farCol);g.fillStyle=gr;g.fillRect(0,0,R,R);
+    return c;
+  }
+  return EDGE_CACHE[key]={far:farCol,
+    top:tile(120,R,0,R,0,0),bottom:tile(120,R,0,0,0,R),left:tile(R,120,R,0,0,0),right:tile(R,120,0,0,R,0),
+    tl:corner(R,R),tr:corner(0,R),bl:corner(R,0),br:corner(0,0)};
+}
+function brickPat2(g,col,bright){
+  var c=document.createElement("canvas");c.width=120;c.height=60;var q=c.getContext("2d");
+  q.fillStyle=col;q.fillRect(0,0,120,60);
+  for(var r=0;r<2;r++)for(var i=-1;i<3;i++){
+    var x0=i*60+(r?30:0),y0=r*30,v=hash1(r*9+i*4+3);
+    q.fillStyle=bright?"rgba(0,0,0,"+(.02+v*.07)+")":"rgba(255,255,255,"+(.025+v*.05)+")";q.fillRect(x0+1,y0+1,58,28);
+    q.fillStyle=bright?"rgba(255,255,255,.35)":"rgba(255,255,255,.10)";q.fillRect(x0+1,y0+1,58,2);
+    q.fillStyle="rgba(0,0,0,.38)";q.fillRect(x0+1,y0+27,58,2);
+    q.fillStyle="rgba(0,0,0,.30)";q.fillRect(x0+58,y0+1,2,28);
+  }
+  q.fillStyle="rgba(0,0,0,.45)";q.fillRect(0,0,120,1);q.fillRect(0,30,120,1);
+  return g.createPattern(c,"repeat");
+}
+function drawWorldEdge(th,rcam){
+  var WW=2400,HH=1800,R=EDGE_R,x0=rcam.x-40,y0=rcam.y-40,x1=rcam.x+W+40,y1=rcam.y+H+40;
+  if(x0>=0&&y0>=0&&x1<=WW&&y1<=HH)return; /* fully inside: nothing to draw */
+  var E=edgeStrips(th),i;
+  ctx.fillStyle=E.far;
+  if(x0<0)ctx.fillRect(x0,y0,-x0,y1-y0);if(x1>WW)ctx.fillRect(WW,y0,x1-WW,y1-y0);if(y0<0)ctx.fillRect(x0,y0,x1-x0,-y0);if(y1>HH)ctx.fillRect(x0,HH,x1-x0,y1-HH);
+  var ax=Math.max(0,Math.floor(x0/120)*120),bx=Math.min(WW,x1),ay=Math.max(0,Math.floor(y0/120)*120),by=Math.min(HH,y1);
+  if(y0<0)for(i=ax;i<bx;i+=120)ctx.drawImage(E.top,i,-R);
+  if(y1>HH)for(i=ax;i<bx;i+=120)ctx.drawImage(E.bottom,i,HH);
+  if(x0<0)for(i=ay;i<by;i+=120)ctx.drawImage(E.left,-R,i);
+  if(x1>WW)for(i=ay;i<by;i+=120)ctx.drawImage(E.right,WW,i);
+  if(x0<0&&y0<0)ctx.drawImage(E.tl,-R,-R);
+  if(x1>WW&&y0<0)ctx.drawImage(E.tr,WW,-R);
+  if(x0<0&&y1>HH)ctx.drawImage(E.bl,-R,HH);
+  if(x1>WW&&y1>HH)ctx.drawImage(E.br,WW,HH);
+}
  function drawBackground(){
   // Camera-driven parallax: the sky slides AGAINST movement in depth layers.
   // In the lobby (no G) the sky drifts slowly on its own.
@@ -2228,6 +2323,7 @@ function drawAmbient(th,t,rcam){
     drawHazards(G.t,rcam);
     drawLandmarks(th,G.t,rcam);
     drawZoneDecor(rcam);
+    drawWorldEdge(th,rcam);
     drawWalls(th,G.t);
     ctx.restore();
     drawAmbient(th,G.t,rcam);
@@ -2292,7 +2388,7 @@ function drawAmbient(th,t,rcam){
 function drawHero(){
   var h=G.hero,s=skinById(SAVE.equipped);
   ctx.fillStyle="rgba(0,0,0,.55)";ctx.beginPath();ctx.ellipse(h.x,h.y+22,21,7,0,0,7);ctx.fill();
-  glow(h.x,h.y-6,70,"#e9d5ff",.28);glow(h.x,h.y-4,38,"#ffffff",.22);
+  glow(h.x,h.y-6,70,"#e9d5ff",.28);glow(h.x,h.y-4,38,"#ffffff",.22);glow(h.x-16,h.y-4,26,"#a78bfa",.30);
   if(levelTheme().bright){ctx.strokeStyle="rgba(92,58,160,.45)";ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(h.x,h.y+22,24,8,0,0,7);ctx.stroke();}
   var blink=h.ifr>0&&Math.floor(h.ifr*20)%2===0;
   ctx.save();ctx.translate(h.x,h.y);
