@@ -71,7 +71,8 @@ var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var dpr=1,scale=1,offX=0,offY=0,BY=0,COARSE=!!(window.matchMedia&&matchMedia("(pointer:coarse)").matches);
 /* PHONE UI SIZE (Dec 13): on touch devices every in-play HUD panel and button is drawn 1.35x bigger
    (the design shrinks to about half size on a phone). Draw code and touch hit-tests both use UIK. */
-var UIK=COARSE?1.35:1;
+var UIK=COARSE?1.6:1;
+var RXO=COARSE?238*UIK:0; /* width of the top-right panel: pause/bag sit LEFT of it, clear of the action buttons */
 /* UI FONT BOOST — readable on phone AND desktop per Apple HIG (body text >= 16-17px on screen).
    Small screens were rendering HUD text at ~6.5 real px. FNT multiplies UI font sizes at draw
    time so the on-screen result stays >= the guideline even after the design-to-screen scale. */
@@ -793,7 +794,7 @@ function landSlots(){
   for(var k in o){var q=o[k];q.x=W-(W-q.x)*UIK;q.y=H-(H-q.y)*UIK;q.r*=UIK;}
   return o;
 }
-function landIconY(){return 8+((G.layoutName||G.hazardName)?172:112)*UIK+20;} /* pause/bag row sits under the right panel */
+function landIconY(){return COARSE?10:8+((G.layoutName||G.hazardName)?172:112)+10;} /* pause/bag row sits under the right panel */
 function abilAt(p){
   if(LAND){var L=landSlots();
     for(var li=0;li<ABIL_IDS.length;li++){var lid=ABIL_IDS[li];if(dist(p,L[lid])<L[lid].r+14)return lid;}
@@ -1210,7 +1211,7 @@ function questGoldPoll(){ /* step 3 counts gold GATHERED THIS GATE (goldRun sinc
 function drawQuestTracker(){ /* left HUD column under the hero panel (portrait + LAND) */
   if(!G||!G.quest)return;
   if(UIK===1){drawQuestTrackerRaw();return;}
-  ctx.save();ctx.translate(14,(COARSE?8+116*UIK:8+134*UIK)+34);ctx.scale(1.2,1.2);ctx.translate(-14,-150);drawQuestTrackerRaw();ctx.restore();
+  ctx.save();ctx.translate(14,(COARSE?8+116*UIK:8+134*UIK)+52);ctx.scale(1.2,1.2);ctx.translate(-14,-150);drawQuestTrackerRaw();ctx.restore();
 }
 function drawQuestTrackerRaw(){
   var q=G.quest;
@@ -2793,10 +2794,10 @@ function drawHUD(){
     /* top-right is owned by the gold/gems/kills panel — icons sit just BELOW it
        (tuned Dec 2 after CDP probe caught the collision) */
     var miY=landIconY(),isz=48*UIK;
-    ctx.fillStyle="rgba(139,92,246,.25)";ctx.fillRect(W-16-isz,miY,isz,isz);
-    ctx.fillStyle="#fff";ctx.font="bold 16px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="center";ctx.fillText(G.paused?"▶":"❚❚",W-16-isz/2,miY+isz*0.62);
-    ctx.fillStyle="rgba(255,215,0,.22)";ctx.fillRect(W-34-isz*2,miY,isz,isz);ctx.strokeStyle="rgba(255,215,0,.6)";ctx.lineWidth=1;ctx.strokeRect(W-34-isz*2,miY,isz,isz);
-    ctx.fillStyle="#ffd700";ctx.font="bold 12px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillText("BAG",W-34-isz*1.5,miY+isz*0.58);
+    ctx.fillStyle="rgba(139,92,246,.25)";ctx.fillRect(W-RXO-16-isz,miY,isz,isz);
+    ctx.fillStyle="#fff";ctx.font="bold 16px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="center";ctx.fillText(G.paused?"▶":"❚❚",W-RXO-16-isz/2,miY+isz*0.62);
+    ctx.fillStyle="rgba(255,215,0,.22)";ctx.fillRect(W-RXO-34-isz*2,miY,isz,isz);ctx.strokeStyle="rgba(255,215,0,.6)";ctx.lineWidth=1;ctx.strokeRect(W-RXO-34-isz*2,miY,isz,isz);
+    ctx.fillStyle="#ffd700";ctx.font="bold 12px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillText("BAG",W-RXO-34-isz*1.5,miY+isz*0.58);
   }else{
   ctx.save();ctx.translate(W,H);ctx.scale(UIK,UIK);ctx.translate(-W,-H);
   ctx.fillStyle="rgba(139,92,246,.25)";ctx.fillRect(W-58,H-58,44,44);
@@ -3570,8 +3571,8 @@ cv.addEventListener("touchstart",function(e){
         /* LANDSCAPE: pause/bag top-right, skills in the Diablo arc, joystick left third.
            FIRE hit → hold-to-fire (auto-attack); fireTouch clears on touchend. */
         var miY2=landIconY(),isz2=48*UIK;
-        if(hitBtn(W-16-isz2,miY2,isz2,isz2,p)){G.paused=!G.paused;continue;}
-        if(hitBtn(W-34-isz2*2,miY2,isz2,isz2,p)){openChar("play");continue;}
+        if(hitBtn(W-RXO-16-isz2,miY2,isz2,isz2,p)){G.paused=!G.paused;continue;}
+        if(hitBtn(W-RXO-34-isz2*2,miY2,isz2,isz2,p)){openChar("play");continue;}
         var abL0=abilAt(p);
         if(abL0){if(abL0==="dash"){tryDash();}else if(abL0==="fire"){G.fireTouch=true;}else{castAbility(abL0);}continue;}
         if(p.x<W*0.42){G.joy.id=e.changedTouches[i].identifier;setJoy(p);}else{G.fireTouch=true;}
@@ -3800,6 +3801,6 @@ function frame(now){
 requestAnimationFrame(frame);
 </script>
 <script src="install-prompt.js"></script>
-<script>if('serviceWorker' in navigator&&location.protocol!=='file:'){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});}</script>
+<script>if('serviceWorker' in navigator&&location.protocol!=='file:'){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});var had=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',function(){if(had&&!window.__rl){window.__rl=1;location.reload();}});}</script>
 </body>
 </html>
