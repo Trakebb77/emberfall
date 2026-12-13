@@ -69,6 +69,9 @@ function BH(h){return LAND?Math.max(h,84):h;} /* main menu buttons >=84 design p
 function BT(h){return LAND?Math.max(h,64):h;} /* in-row sub-buttons >=64 design px in landscape */
 var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 var dpr=1,scale=1,offX=0,offY=0,BY=0,COARSE=!!(window.matchMedia&&matchMedia("(pointer:coarse)").matches);
+/* PHONE UI SIZE (Dec 13): on touch devices every in-play HUD panel and button is drawn 1.35x bigger
+   (the design shrinks to about half size on a phone). Draw code and touch hit-tests both use UIK. */
+var UIK=COARSE?1.35:1;
 /* UI FONT BOOST — readable on phone AND desktop per Apple HIG (body text >= 16-17px on screen).
    Small screens were rendering HUD text at ~6.5 real px. FNT multiplies UI font sizes at draw
    time so the on-screen result stays >= the guideline even after the design-to-screen scale. */
@@ -712,7 +715,7 @@ function newGame(){
     enemies:[],bullets:[],eBullets:[],shards:[],gems:[],loot:[],parts:[],floats:[],
     spawnT:0,spawnAcc:0,bossSpawned:false,bossDefeated:false,goldRun:0,gemRun:0,kills:0,
     joy:{active:false,id:null,bx:0,by:0,jx:0,jy:0,dx:0,dy:0},
-    fireTouch:false,dashBtn:{x:622,y:748,r:48,active:false},
+    fireTouch:false,dashBtn:{x:622,y:748,r:48*UIK,active:false},
     mouse:{x:1200,y:900,down:false},area:"Ember Vale",cam:{x:0,y:0},
     keys:{},levelChoices:[],killTarget:60,act:1,pauseSel:0,
     ab:{nova:0,aegis:0,storm:0,blink:0,blast:0,mend:0},fx:[],trail:[],reviveLeft:tal("revive")>0?1:0
@@ -784,16 +787,20 @@ function abCd(id){return ABIL[id].cd*Math.max(.4,1-tal("cd"));}
    hit radius = r+14 invisible pad (12pt+ spacing floor per the ergonomics data). */
 function landSlots(){
   /* geometry tuned Dec 2 after CDP probe caught a 13px aegis/storm overlap */
-  return {fire:{x:W-100,y:H-100,r:56},nova:{x:W-230,y:H-62,r:46},aegis:{x:W-216,y:H-180,r:46},
+  var o={fire:{x:W-100,y:H-100,r:56},nova:{x:W-230,y:H-62,r:46},aegis:{x:W-216,y:H-180,r:46},
           storm:{x:W-108,y:H-238,r:46},dash:{x:W-340,y:H-100,r:46}};
+  /* phone: grow the whole cluster about the bottom-right corner so buttons fit a thumb */
+  for(var k in o){var q=o[k];q.x=W-(W-q.x)*UIK;q.y=H-(H-q.y)*UIK;q.r*=UIK;}
+  return o;
 }
+function landIconY(){return 8+((G.layoutName||G.hazardName)?172:112)*UIK+20;} /* pause/bag row sits under the right panel */
 function abilAt(p){
   if(LAND){var L=landSlots();
     for(var li=0;li<ABIL_IDS.length;li++){var lid=ABIL_IDS[li];if(dist(p,L[lid])<L[lid].r+14)return lid;}
     if(dist(p,L.dash)<L.dash.r+14)return "dash";
     if(dist(p,L.fire)<L.fire.r+14)return "fire";
     return null;}
-  for(var i=0;i<3;i++){var bx=54+i*92,by=H-52+BY;if(dist(p,{x:bx,y:by})<42)return ABIL_IDS[i];}
+  for(var i=0;i<3;i++){var bx=(54+i*92)*UIK,by=H-52*UIK+BY;if(dist(p,{x:bx,y:by})<42*UIK)return ABIL_IDS[i];}
   if(!COARSE&&dist(p,{x:54+3*92,y:H-52+BY})<42)return "dash";
   return null;}
 function drawLandArc(h,dashCdT){
@@ -1201,8 +1208,13 @@ function questGoldPoll(){ /* step 3 counts gold GATHERED THIS GATE (goldRun sinc
   if(QUESTS[q.step].kind==="gold"){q.gold=G.goldRun-q.goldBase;questCheck();}
 }
 function drawQuestTracker(){ /* left HUD column under the hero panel (portrait + LAND) */
-  if(!G||!G.quest)return;var q=G.quest;
-  var x=14,y=LAND?H-186:150;
+  if(!G||!G.quest)return;
+  if(UIK===1){drawQuestTrackerRaw();return;}
+  ctx.save();ctx.translate(14,(COARSE?8+116*UIK:8+134*UIK)+34);ctx.scale(1.2,1.2);ctx.translate(-14,-150);drawQuestTrackerRaw();ctx.restore();
+}
+function drawQuestTrackerRaw(){
+  var q=G.quest;
+  var x=14,y=150;
   if(q.done){
     if(q.rewardT>0){q.rewardT-=1/60;ctx.fillStyle="rgba(0,0,0,.6)";ctx.fillRect(x-6,y-16,W-2*x+12,26);
       ctx.fillStyle="#ffd700";ctx.font="bold 13px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="left";
@@ -1210,13 +1222,13 @@ function drawQuestTracker(){ /* left HUD column under the hero panel (portrait +
     return;
   }
   var s=QUESTS[q.step],have=(s.kind==="kill")?q.kill:(s.kind==="prop")?q.prop:q.gold;
-  ctx.fillStyle="rgba(0,0,0,.5)";ctx.fillRect(x-6,y-16,238,44);
+  ctx.fillStyle="rgba(0,0,0,.5)";ctx.fillRect(x-6,y-18,250,56);
   ctx.fillStyle="#b8a8d8";ctx.font="bold 11px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="left";
-  ctx.fillText("QUEST "+(q.step+1)+"/4",x+2,y-4);
+  ctx.fillText("QUEST "+(q.step+1)+"/4",x+2,y-6);
   ctx.fillStyle="#e8dff5";ctx.font="bold 12px Palatino Linotype, Book Antiqua, Georgia, serif";
-  ctx.fillText(s.label+"  ("+Math.min(have,s.n)+"/"+s.n+")",x+2,y+12);
-  ctx.fillStyle="#2a1c3a";ctx.fillRect(x+2,y+18,222,6);
-  ctx.fillStyle="#ffd700";ctx.fillRect(x+2,y+18,222*Math.min(1,have/s.n),6);
+  ctx.fillText(s.label+"  ("+Math.min(have,s.n)+"/"+s.n+")",x+2,y+16);
+  ctx.fillStyle="#2a1c3a";ctx.fillRect(x+2,y+24,222,6);
+  ctx.fillStyle="#ffd700";ctx.fillRect(x+2,y+24,222*Math.min(1,have/s.n),6);
 }
 function killEnemy(e){
   G.kills++;
@@ -2680,7 +2692,7 @@ function drawHUD(){
   var h=G.hero;
   ctx.save();ctx.translate(0,-BY);
   ctx.shadowColor="rgba(0,0,0,.95)";ctx.shadowBlur=5;
-  if(LAND){ /* LANDSCAPE: hero panel moves to the BOTTOM-LEFT, above the joystick zone.
+  if(false&&LAND){ /* (disabled Dec 13: bottom-left is where the movement thumb lands; the hero panel now stays top-left) LANDSCAPE: hero panel moves to the BOTTOM-LEFT, above the joystick zone.
      Left third stays button-free for the movement thumb (ergonomics brief). */
     hudPanel(8,H-142,262,134);
     var hpPctL=Math.max(0,h.hp/h.maxhp);
@@ -2694,7 +2706,8 @@ function drawHUD(){
     ctx.fillStyle="#e9d5ff";ctx.font="bold 14px Palatino Linotype, Book Antiqua, Georgia, serif";
     ctx.fillText("LV "+h.level+"  ·  gear "+gcL+"/6",22,H-88);
   }else{
-  hudPanel(8,8,262,134); /* left stack panel drawn FIRST so it sits behind the bars and text */
+  ctx.save();ctx.scale(UIK,UIK);
+  hudPanel(8,8,262,COARSE?116:134); /* left stack panel drawn FIRST so it sits behind the bars and text */
   // HP bar
   /* HUD v2: bigger HP/XP bars, clear hierarchy, no text crammed onto the bars */
   var hpPct=Math.max(0,h.hp/h.maxhp);
@@ -2709,13 +2722,15 @@ function drawHUD(){
   ctx.font="14px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="left";
   var gw=SAVE.gear.weapon,gc=0;for(var gs=0;gs<SLOTS.length;gs++)if(SAVE.gear[SLOTS[gs]])gc++;
   ctx.fillStyle=gw?gw.col:"#8b7bb8";ctx.fillText((gw?"⚔ "+gw.name:"⚔ unarmed")+"  ·  gear "+gc+"/6",22,104);
-  ctx.fillStyle="#8b7bb8";ctx.font="13px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillText("C = character & bag",22,122);
+  ctx.fillStyle="#8b7bb8";ctx.font="13px Palatino Linotype, Book Antiqua, Georgia, serif";if(!COARSE)ctx.fillText("C = character & bag",22,122);
+  ctx.restore();
   }
   ctx.fillStyle="#fff";ctx.font="bold 14px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="center";
   ctx.shadowColor="rgba(0,0,0,.9)";ctx.shadowBlur=6;
-  ctx.fillText("GATE "+(G.act||1)+" — "+levelTheme().name.toUpperCase(),W/2,198);
+  ctx.fillText("GATE "+(G.act||1)+" — "+levelTheme().name.toUpperCase(),W/2,LAND?34:((UIK>1)?270:198));
   ctx.shadowBlur=0;
   // currency / kills
+  ctx.save();ctx.translate(W,0);ctx.scale(UIK,UIK);ctx.translate(-W,0);
   hudPanel(W-238,8,230,(G.layoutName||G.hazardName)?172:112); /* right stack panel: gold, gems, kills, gate line */
   ctx.textAlign="right";ctx.font="bold 17px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillStyle="#ffd700";
   ctx.fillText("◉ "+fmt(SAVE.gold+G.goldRun),W-16,30);
@@ -2732,13 +2747,15 @@ function drawHUD(){
   /* MUTE INDICATOR (Dec 6): chip top-right under the gate identity block; M toggles it. */
   {var myQ=(G.layoutName||G.hazardName)?186:104;
    ctx.fillStyle="#8b7bb8";ctx.font="bold 12px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="right";
-   ctx.fillText(sfxMuted()?"SOUND OFF (M)":"SOUND ON (M)",W-16,myQ);}
+   if(!COARSE)ctx.fillText(sfxMuted()?"SOUND OFF (M)":"SOUND ON (M)",W-16,myQ);}
+  ctx.restore();
   drawQuestTracker();
   // boss bar
+  var bossY=(UIK>1&&!LAND)?290:208;
   for(var i=0;i<G.enemies.length;i++){if(G.enemies[i].boss){var b=G.enemies[i];
-    ctx.fillStyle="rgba(0,0,0,.6)";ctx.fillRect(110,208,W-220,14);
-    ctx.fillStyle="#ffd700";ctx.fillRect(110,208,(W-220)*b.hp/b.maxhp,14);
-    ctx.fillStyle="#fff";ctx.font="bold 12px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="center";ctx.fillText((b.bname||"RIFT WARDEN").toUpperCase(),W/2,219);}}
+    ctx.fillStyle="rgba(0,0,0,.6)";ctx.fillRect(110,bossY,W-220,14);
+    ctx.fillStyle="#ffd700";ctx.fillRect(110,bossY,(W-220)*b.hp/b.maxhp,14);
+    ctx.fillStyle="#fff";ctx.font="bold 12px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="center";ctx.fillText((b.bname||"RIFT WARDEN").toUpperCase(),W/2,bossY+11);}}
   /* FIX: banner only during live play — it used to bleed into the LEVEL UP / PAUSED overlays and collide with their text */
   if(G.bannerT>0&&STATE==="play"){ctx.globalAlpha=Math.min(1,G.bannerT);ctx.font="bold 30px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="center";
     var bw=ctx.measureText(G.banner).width+60;
@@ -2752,6 +2769,7 @@ function drawHUD(){
   }else{
   /* phone: 3 ability slots (thumb dash floats right instead, no duplicate);
      desktop: 4 slots incl. DASH (no floating button) */
+  ctx.save();ctx.translate(0,H);ctx.scale(UIK,UIK);ctx.translate(0,-H);
   hudPanel(24,abY-54,COARSE?272:392,108);
   var dashCdT=0.9*h.ms*(1-tal("dashcd"));
   for(var ai=0;ai<4;ai++){
@@ -2768,21 +2786,24 @@ function drawHUD(){
     else{ctx.fillText(rdy?ab.key:Math.ceil(cdL),ax,abY+7);}
     if(!isDash){ctx.fillStyle=rdy?ab.col:"#6b5a8a";ctx.font="bold 11px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillText(ab.name,ax,abY-42);}
   }
+  ctx.restore();
   }
   // pause btn — LAND: 48px icons top-right; PC/portrait: unchanged bottom-right
   if(LAND){
     /* top-right is owned by the gold/gems/kills panel — icons sit just BELOW it
        (tuned Dec 2 after CDP probe caught the collision) */
-    var miY=(G.layoutName||G.hazardName)?188:128;
-    ctx.fillStyle="rgba(139,92,246,.25)";ctx.fillRect(W-64,miY,48,48);
-    ctx.fillStyle="#fff";ctx.font="bold 16px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="center";ctx.fillText(G.paused?"▶":"❚❚",W-40,miY+30);
-    ctx.fillStyle="rgba(255,215,0,.22)";ctx.fillRect(W-120,miY,48,48);ctx.strokeStyle="rgba(255,215,0,.6)";ctx.lineWidth=1;ctx.strokeRect(W-120,miY,48,48);
-    ctx.fillStyle="#ffd700";ctx.font="bold 12px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillText("BAG",W-96,miY+28);
+    var miY=landIconY(),isz=48*UIK;
+    ctx.fillStyle="rgba(139,92,246,.25)";ctx.fillRect(W-16-isz,miY,isz,isz);
+    ctx.fillStyle="#fff";ctx.font="bold 16px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="center";ctx.fillText(G.paused?"▶":"❚❚",W-16-isz/2,miY+isz*0.62);
+    ctx.fillStyle="rgba(255,215,0,.22)";ctx.fillRect(W-34-isz*2,miY,isz,isz);ctx.strokeStyle="rgba(255,215,0,.6)";ctx.lineWidth=1;ctx.strokeRect(W-34-isz*2,miY,isz,isz);
+    ctx.fillStyle="#ffd700";ctx.font="bold 12px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillText("BAG",W-34-isz*1.5,miY+isz*0.58);
   }else{
+  ctx.save();ctx.translate(W,H);ctx.scale(UIK,UIK);ctx.translate(-W,-H);
   ctx.fillStyle="rgba(139,92,246,.25)";ctx.fillRect(W-58,H-58,44,44);
   ctx.fillStyle="#fff";ctx.font="bold 16px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.textAlign="center";ctx.fillText(G.paused?"▶":"❚❚",W-36,H-30);
   ctx.fillStyle="rgba(255,215,0,.22)";ctx.fillRect(W-108,H-58,44,44);ctx.strokeStyle="rgba(255,215,0,.6)";ctx.lineWidth=1;ctx.strokeRect(W-108,H-58,44,44);
   ctx.fillStyle="#ffd700";ctx.font="bold 12px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillText("BAG",W-86,H-32);
+  ctx.restore();
   }
   ctx.restore();
   // touch joystick (left-bottom, dynamic)
@@ -3548,15 +3569,15 @@ cv.addEventListener("touchstart",function(e){
       if(LAND){
         /* LANDSCAPE: pause/bag top-right, skills in the Diablo arc, joystick left third.
            FIRE hit → hold-to-fire (auto-attack); fireTouch clears on touchend. */
-        var miY2=(G.layoutName||G.hazardName)?188:128;
-        if(hitBtn(W-64,miY2,48,48,p)){G.paused=!G.paused;continue;}
-        if(hitBtn(W-120,miY2,48,48,p)){openChar("play");continue;}
+        var miY2=landIconY(),isz2=48*UIK;
+        if(hitBtn(W-16-isz2,miY2,isz2,isz2,p)){G.paused=!G.paused;continue;}
+        if(hitBtn(W-34-isz2*2,miY2,isz2,isz2,p)){openChar("play");continue;}
         var abL0=abilAt(p);
         if(abL0){if(abL0==="dash"){tryDash();}else if(abL0==="fire"){G.fireTouch=true;}else{castAbility(abL0);}continue;}
         if(p.x<W*0.42){G.joy.id=e.changedTouches[i].identifier;setJoy(p);}else{G.fireTouch=true;}
       }else{
-      if(hitBtn(W-66,H+BY-66,60,60,p)){G.paused=!G.paused;continue;}
-      if(hitBtn(W-130,H+BY-66,60,60,p)){openChar("play");continue;}
+      if(hitBtn(W-66*UIK,H+BY-66*UIK,60*UIK,60*UIK,p)){G.paused=!G.paused;continue;}
+      if(hitBtn(W-130*UIK,H+BY-66*UIK,60*UIK,60*UIK,p)){openChar("play");continue;}
       var ab0=abilAt(p);if(ab0){if(ab0==="dash"){tryDash();}else{castAbility(ab0);}continue;}
       var db=G.dashBtn;
       if(Math.sqrt((p.x-db.x)*(p.x-db.x)+(p.y-db.y-BY)*(p.y-db.y-BY))<db.r+10){db.active=true;tryDash();continue;}
