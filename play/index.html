@@ -3117,7 +3117,7 @@ function drawShop(){
   textPlate(40,46,W-80,90);
   ctx.textAlign="center";ctx.fillStyle="#e8dff5";ctx.font="bold 34px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillText("WARDROBE",W/2,76);
   ctx.font="16px Palatino Linotype, Book Antiqua, Georgia, serif";ctx.fillStyle="#ffd700";ctx.fillText("◉ "+fmt(SAVE.gold)+" gold",W/2-120,120);
-  ctx.fillStyle="#5ad2ff";ctx.fillText("◆ "+fmt(SAVE.gems)+" gems",W/2+120,120);if(!IOS_BUILD)bigBtn(W-190,60,130,34,"+ GEMS");
+  ctx.fillStyle="#5ad2ff";ctx.fillText("◆ "+fmt(SAVE.gems)+" gems",W/2+120,120);if(PAYMENTS_ON&&!IOS_BUILD)bigBtn(W-190,60,130,34,"+ GEMS");
   ctx.save();ctx.beginPath();ctx.rect(0,SHOP_TOP-6,W,SHOP_VB()-(SHOP_TOP-6));ctx.clip();
   for(var i=0;i<SKINS.length;i++){
     var s=SKINS[i],y=SHOP_TOP+i*SHOP_ROW-SHOP.scroll;
@@ -3169,6 +3169,9 @@ function drawShop(){
    offers Apple Pay on Safari and iOS). Gems are granted only after the server confirms payment.
    See PAYMENTS_SETUP.md. Set PAY.mode="live" and PAY.server="https://your-server" to go live. */
 var PAY={mode:"test",server:""};
+/* Real-money gem shop is OFF for now. Set PAYMENTS_ON=true to bring the "+ GEMS" button and shop back.
+   Full copy with the shop: saved_for_later\emberfall-arpg_WITH_GEM_SHOP.html. Server: payments\server.py. */
+var PAYMENTS_ON=false;
 /* iOS App Store build: Apple requires in-app purchase for in-game currency (guideline 3.1.1),
    so the Stripe gem shop is switched off there. The app is a paid download and gems are earned in play.
    Detected from the Capacitor shell, or ?ios=1 for testing in a browser. */
@@ -3720,7 +3723,7 @@ function handleTap(p){
     if(hitBtn(W/2-170,770,340,54,p)){STATE="talents";return;}
   }else if(STATE==="talents"){handleTalentTap(p);
   }else if(STATE==="gemshop"){gemShopTap(p);
-  }else if(STATE==="shop"){if(!IOS_BUILD&&hitBtn(W-190,60,130,34,p)){STATE="gemshop";return;}
+  }else if(STATE==="shop"){if(PAYMENTS_ON&&!IOS_BUILD&&hitBtn(W-190,60,130,34,p)){STATE="gemshop";return;}
     if(hitBtn(W/2-140,H-84,280,56,p)){STATE="lobby";return;}
     for(var i=0;i<SKINS.length;i++){
       var s=SKINS[i],y=SHOP_TOP+i*SHOP_ROW-SHOP.scroll;
@@ -3764,7 +3767,7 @@ function frame(now){
     drawWorld();drawHUD();
     if(STATE==="levelup")drawLevelUp();
   }else if(STATE==="lobby")drawLobby();
-  else if(STATE==="shop")drawShop();else if(STATE==="gemshop"){if(IOS_BUILD){STATE="shop";}else drawGemShop();}
+  else if(STATE==="shop")drawShop();else if(STATE==="gemshop"){if(IOS_BUILD||!PAYMENTS_ON){STATE="shop";}else drawGemShop();}
   else if(STATE==="help")drawHelp();
   else if(STATE==="talents")drawTalents();
   else if(STATE==="bag"||STATE==="char")drawChar();
