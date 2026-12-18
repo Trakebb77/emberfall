@@ -27,13 +27,16 @@ html,body{width:100%;height:100%;overflow:hidden;background:#06030d;font-family:
    clock, signal) and the HUD sat right beneath it. env(safe-area-inset-*) pads the
    wrapper, so canvas content starts BELOW the status bar on notched phones.
    JS fallback below adds 24px when env() is unsupported (older browsers). */
-#wrap{position:relative;width:100%;height:100dvh;max-width:900px;margin:0 auto;overflow:hidden;background:#0a0614;
+#wrap{position:relative;width:100%;height:100dvh;max-width:900px;margin:0 auto;overflow:hidden;background:#0a0614}
+/* FULL-SCREEN FIX (Dec 17): #wrap no longer carries the safe-area padding. On the iPhone app the
+   notch margins arrive AFTER the first layout with no resize event, so the canvas (sized for the
+   whole screen) was pushed right by the late padding and its right/bottom edges were cut off.
+   Now the canvas always covers the whole screen; #safe only REPORTS the margins, and resize()
+   keeps the HUD inside them while the world is drawn edge to edge. */
+#safe{position:absolute;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;
   padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
   padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
-/* canvas fills the padded CONTENT box (position:absolute inside #wrap), so it
-   never renders into the reserved status-bar / home-indicator zones.
-   resize() measures the canvas rect; JS fallback pads #wrap when env() is absent. */
-canvas{display:block;width:100%;height:100%}
+canvas{display:block;position:absolute;left:0;top:0;width:100%;height:100%}
 button{font-family:inherit;cursor:pointer}
 /* LANDSCAPE (Dec 2): portrait phones get a blocking rotate-prompt. Coarse-pointer guard
    keeps PC (pointer:fine) unaffected — the overlay only ever shows on touch devices. */
@@ -44,7 +47,7 @@ button{font-family:inherit;cursor:pointer}
 </style>
 </head>
 <body>
-<div id="wrap"><canvas id="cv"></canvas><div id="rot">⟳<br>Rotate your phone to play</div></div>
+<div id="wrap"><canvas id="cv"></canvas><div id="safe"></div><div id="rot">⟳<br>Rotate your phone to play</div></div>
 <script>
 "use strict";
 /* ============================================================
@@ -90,34 +93,70 @@ var FNT=1.25;
     set:function(v){ if(typeof v==='string'&&v.indexOf('px')>=0){v=v.replace(/(\d+(?:\.\d+)?)px/,function(m,n){var s=parseFloat(n);return (s<=16?Math.round(s*FNT):s)+'px';});} _f.set.call(this,v);}
   });}catch(e){}
 })();
+/* SAFE AREA + BLEED (Dec 17 full-screen fix).
+   SAFE  = the phone's notch / home-bar margins in screen px (0 on PC).
+   BLEED = how far the screen extends past the design rectangle on each side, in design px.
+   The HUD and menus keep using 0..W x 0..H (always inside the safe area); the world and the
+   dimming overlays draw into the bleed too, so the picture reaches every edge of the screen.
+   Test hook: add ?safe=left,top,right,bottom (px) to the URL to fake a notch on PC. */
+var SAFE={l:0,t:0,r:0,b:0},BLEED={l:0,t:0,r:0,b:0},RKEY="",BLEEDING=false;
+function readSafe(){
+  var m=/[?&]safe=([\d.]+),([\d.]+),([\d.]+),([\d.]+)/.exec(location.search);
+  if(m)return {l:+m[1],t:+m[2],r:+m[3],b:+m[4]};
+  var o={l:0,t:0,r:0,b:0},el=document.getElementById('safe');
+  if(el&&window.getComputedStyle){var cs=getComputedStyle(el);
+    o.l=parseFloat(cs.paddingLeft)||0;o.t=parseFloat(cs.paddingTop)||0;
+    o.r=parseFloat(cs.paddingRight)||0;o.b=parseFloat(cs.paddingBottom)||0;}
+  if((!window.CSS||!CSS.supports||!CSS.supports('padding-top','env(safe-area-inset-top,0px)'))&&COARSE){
+    /* env() unsupported: fall back to a fixed status-bar inset (typical phones) */
+    o.t=Math.max(o.t,24);o.b=Math.max(o.b,12);
+  }
+  return o;
+}
+function layoutKey(){
+  var r=document.getElementById('wrap').getBoundingClientRect(),s=readSafe();
+  return Math.round(r.width)+"x"+Math.round(r.height)+"|"+s.l+","+s.t+","+s.r+","+s.b+"|"+(window.devicePixelRatio||1);
+}
 function resize(){
   dpr=Math.min(window.devicePixelRatio||1,2);
-  /* measure the canvas CONTENT box (inside #wrap padding) so the HUD never
-     renders into the status-bar / home-indicator zones the padding reserves */
   var wrap=document.getElementById('wrap'),r2=wrap.getBoundingClientRect();
-  var cs2=window.getComputedStyle?getComputedStyle(wrap):null;
-  var pt=cs2?(parseFloat(cs2.paddingTop)||0):0,pb=cs2?(parseFloat(cs2.paddingBottom)||0):0;
-  var pl=cs2?(parseFloat(cs2.paddingLeft)||0):0,pr=cs2?(parseFloat(cs2.paddingRight)||0):0;
-  if(!window.CSS||!CSS.supports||!CSS.supports('padding-top','env(safe-area-inset-top,0px)')){
-    /* env() unsupported: fall back to a fixed 24px status-bar inset (typical phones) */
-    if(pt<24&&matchMedia('(pointer:coarse)').matches){wrap.style.paddingTop='24px';pt=24;}
-    if(pb<12&&matchMedia('(pointer:coarse)').matches){wrap.style.paddingBottom='12px';pb=12;}
-  }
-  var cw=Math.max(120,r2.width-pl-pr),ch2=Math.max(120,r2.height-pt-pb);
+  SAFE=readSafe();
+  /* the canvas covers the WHOLE screen; sw x sh is the part clear of the notch and home bar */
+  var cw=Math.max(120,r2.width),ch2=Math.max(120,r2.height);
+  var sw=Math.max(120,cw-SAFE.l-SAFE.r),sh=Math.max(120,ch2-SAFE.t-SAFE.b);
   cv.width=Math.round(cw*dpr);cv.height=Math.round(ch2*dpr);
   cv.style.width=cw+'px';cv.style.height=ch2+'px';
   if(COARSE&&cw>ch2&&LSTATE()){ /* LANDSCAPE PHONE, any screen (play or menus): design fills the screen sideways — H fixed at 720,
      width follows the real aspect (clamped 1100-1700 so HUD anchors and camera pan stay valid).
      Every button becomes physically bigger; no canvas rotation, touch math untouched. */
-    LAND=true;H=720;scale=Math.min(ch2/720,cw/1100);W=Math.max(1100,Math.min(1700,Math.round(cw/scale)));
-    offX=(cw-W*scale)/2;offY=(ch2-720*scale)/2;BY=0;
+    LAND=true;H=720;scale=Math.min(sh/720,sw/1100);W=Math.max(1100,Math.min(1700,Math.round(sw/scale)));
+    offX=SAFE.l+(sw-W*scale)/2;offY=SAFE.t+(sh-720*scale)/2;BY=0;
+    BLEED={l:Math.max(0,offX/scale),t:Math.max(0,offY/scale),
+           r:Math.max(0,(cw-offX-W*scale)/scale),b:Math.max(0,(ch2-offY-720*scale)/scale)};
   }else{ /* PORTRAIT / PC: unchanged 720x900 letterbox */
-    LAND=false;W=720;H=900;scale=Math.min(cw/W,ch2/H);
-    offX=(cw-W*scale)/2;offY=(ch2-H*scale)/2;BY=offY/scale;
+    LAND=false;W=720;H=900;scale=Math.min(sw/W,sh/H);
+    offX=SAFE.l+(sw-W*scale)/2;offY=SAFE.t+(sh-H*scale)/2;BY=((sh-H*scale)/2)/scale;
+    BLEED={l:0,t:0,r:0,b:0};
   }
   FNT=Math.max(1,Math.min(1.8,16/(12*scale))); // keep smallest HUD text near 16 screen px
+  RKEY=layoutKey();
 }
 window.addEventListener('resize',resize);
+window.addEventListener('orientationchange',function(){setTimeout(resize,60);setTimeout(resize,400);});
+if(window.visualViewport)window.visualViewport.addEventListener('resize',resize);
+/* bleedOn()/bleedOff(): widen the drawing area to the whole screen for world drawing. W/H and the
+   camera are shifted together, so every world-to-screen position stays exactly where it was. */
+function bleedOn(){
+  if(!(BLEED.l||BLEED.r||BLEED.t||BLEED.b))return null;
+  var s={W:W,H:H,cx:G?G.cam.x:0,cy:G?G.cam.y:0};
+  ctx.save();ctx.translate(-BLEED.l,-BLEED.t);
+  W=Math.ceil(W+BLEED.l+BLEED.r);H=Math.ceil(H+BLEED.t+BLEED.b);
+  if(G){G.cam.x-=BLEED.l;G.cam.y-=BLEED.t;}
+  BLEEDING=true;return s;
+}
+function bleedOff(s){if(!s)return;BLEEDING=false;W=s.W;H=s.H;if(G){G.cam.x=s.cx;G.cam.y=s.cy;}ctx.restore();}
+/* fillScreen(): fill the whole screen (design rectangle + bleed) with the current fillStyle */
+function fillScreen(){ctx.fillRect(-BLEED.l-1,-BLEED.t-1,W+BLEED.l+BLEED.r+2,H+BLEED.t+BLEED.b+2);}
 
 /* LANDSCAPE FIX (Dec 6): talents/skills/forge were missing here, so those screens
    flipped the canvas back to the 720x900 portrait letterbox INSIDE a landscape
@@ -2393,7 +2432,8 @@ function drawWorldEdge(th,rcam){
   if(x0<0&&y1>HH)ctx.drawImage(E.bl,-R,HH);
   if(x1>WW&&y1>HH)ctx.drawImage(E.br,WW,HH);
 }
- function drawBackground(){
+ function drawBackground(){var _b=BLEEDING?null:bleedOn();drawBackgroundRaw();bleedOff(_b);}
+ function drawBackgroundRaw(){
   // Camera-driven parallax: the sky slides AGAINST movement in depth layers.
   // In the lobby (no G) the sky drifts slowly on its own.
   lobbyDrift+=0.25;
@@ -3215,6 +3255,7 @@ function vignette(){
   VIG=c;return c;
 }
 function drawWorld(){
+  var _bl=bleedOn(); /* world fills the whole phone screen, under the notch margins too */
   drawBackground();
   /* screen-space vignette overlay removed: it dulled the whole view and the HUD */
   ctx.save();ctx.translate(-G.cam.x,-G.cam.y);
@@ -3289,12 +3330,13 @@ function drawWorld(){
     ctx.restore();}
   ctx.globalAlpha=1;
   ctx.restore();
-  drawLootArrows();
   ctx.drawImage(softVignette(),0,0);
   var hpf=G.hero.hp/G.hero.maxhp;
   if(hpf<.35&&STATE==="play"){var pu=.5+.5*Math.sin(G.t*6),ga=(.35-hpf)/.35*(.16+.12*pu);
     var lg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.34,W/2,H/2,Math.max(W,H)*.7);lg.addColorStop(0,"rgba(255,0,30,0)");lg.addColorStop(1,"rgba(255,20,40,"+ga*2.2+")");
     ctx.fillStyle=lg;ctx.fillRect(0,0,W,H);}
+  bleedOff(_bl);
+  drawLootArrows(); /* edge arrows stay inside the safe area */
 }
 /* HUD PANEL: soft translucent rounded plate so HUD text never fights the live
    game field behind it (readability pass Nov 29). */
@@ -3443,7 +3485,7 @@ function drawHUD(){
     ctx.fillStyle="#fff";ctx.font="bold 13px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.fillText("DASH",db.x,db.y+5);ctx.restore();
   }
   if(G.paused&&LAND){drawPauseLand();}
-  else if(G.paused){ctx.fillStyle="rgba(6,3,13,.78)";ctx.fillRect(0,0,W,H);
+  else if(G.paused){ctx.fillStyle="rgba(6,3,13,.78)";fillScreen();
     ctx.fillStyle="#ffd700";ctx.font="bold 34px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.fillText("PAUSED",W/2,H/2-150);
     ctx.fillStyle="#b8a8d8";ctx.font="14px Nunito, 'Trebuchet MS', sans-serif";
     ctx.fillText("Gate "+G.act+" · "+storyBeat(G.act-1).act,W/2,H/2-118);
@@ -3656,8 +3698,8 @@ function lobbyBoxes(){ /* LANDSCAPE lobby layout (Dec 3): single source of truth
       {x:bx-halfW+colW+gap,y:490,w:colW,h:88,act:"chronicle",label:"CHRONICLE"}
     ],
     skill:{x:bx-halfW,y:598,w:colW,h:88},abil:{x:bx-halfW+colW+gap,y:598,w:colW,h:88},
-    hero:{x:Math.round(W*0.27),y:430},
-    stats:{x:56,y:64,w:520,h:120}
+    hero:{x:Math.round((bx-halfW)/2),y:430},
+    stats:{x:40,y:40,w:Math.max(300,Math.min(520,bx-halfW-80)),h:140}
   };
 }
 function drawLobbyLand(){
@@ -3665,8 +3707,9 @@ function drawLobbyLand(){
   ctx.textAlign="center";
   var tg=ctx.createLinearGradient(0,72,0,116);tg.addColorStop(0,"#fff8dc");tg.addColorStop(1,"#ffb700");
   ctx.fillStyle=tg;ctx.shadowColor="rgba(255,215,0,.65)";ctx.shadowBlur=20;ctx.font="bold 44px Cinzel, Georgia, serif";
-  ctx.fillText("EMBERFALL",W/2,110);ctx.shadowBlur=0;
-  ctx.fillStyle="#cbb6ff";ctx.font="20px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("W R A I T H L I T",W/2,142);
+  /* OVERLAP FIX (Dec 17): the title sits over the button column, clear of the stats plate */
+  ctx.fillText("EMBERFALL",B.bx,110);ctx.shadowBlur=0;
+  ctx.fillStyle="#cbb6ff";ctx.font="20px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("W R A I T H L I T",B.bx,142);
   drawHeroPreview(B.hero.x,B.hero.y,s);
   /* stats plate top-left */
   ctx.save();ctx.fillStyle="rgba(10,6,22,.72)";
@@ -3674,13 +3717,19 @@ function drawLobbyLand(){
   ctx.strokeStyle="rgba(255,215,0,.25)";ctx.lineWidth=1.5;ctx.shadowColor="rgba(255,215,0,.35)";ctx.shadowBlur=6;
   if(ctx.roundRect){ctx.beginPath();ctx.roundRect(B.stats.x,B.stats.y,B.stats.w,B.stats.h,14);ctx.stroke();}
   ctx.restore();
-  ctx.textAlign="left";ctx.font=UF(14,true);
-  ctx.fillStyle="#ffd700";ctx.fillText("Gold: "+fmt(SAVE.gold),B.stats.x+28,B.stats.y+32);
-  ctx.fillStyle="#5ad2ff";ctx.fillText("Gems: "+fmt(SAVE.gems),B.stats.x+28,B.stats.y+62);
-  ctx.fillStyle="#e8dff5";ctx.font=UF(12,false);ctx.fillText("Runs "+SAVE.runs+" \u00b7 Kills "+fmt(SAVE.kills)+" \u00b7 Best "+SAVE.best+" \u00b7 Gate "+maxGate(),B.stats.x+28,B.stats.y+98);
-  /* skin name under hero */
-  ctx.textAlign="center";ctx.fillStyle="#e8dff5";ctx.font=UF(12.5,false);
-  ctx.fillText(s.name+" \u2014 "+s.desc,B.hero.x,672);
+  ctx.textAlign="left";var sInW=B.stats.w-48;
+  fitFont("Gold: "+fmt(SAVE.gold)+"     Gems: "+fmt(SAVE.gems),13,true,sInW);
+  ctx.fillStyle="#ffd700";ctx.fillText("Gold: "+fmt(SAVE.gold),B.stats.x+24,B.stats.y+44);
+  var gwid=ctx.measureText("Gold: "+fmt(SAVE.gold)+"     ").width;
+  ctx.fillStyle="#5ad2ff";ctx.fillText("Gems: "+fmt(SAVE.gems),B.stats.x+24+gwid,B.stats.y+44);
+  var runTxt="Runs "+SAVE.runs+" \u00b7 Kills "+fmt(SAVE.kills);
+  ctx.fillStyle="#e8dff5";fitFont(runTxt,11.5,false,sInW);ctx.fillText(runTxt,B.stats.x+24,B.stats.y+84);
+  var bestTxt="Best run "+fmt(SAVE.best)+" kills \u00b7 Deepest gate "+maxGate();
+  fitFont(bestTxt,11.5,false,sInW);ctx.fillText(bestTxt,B.stats.x+24,B.stats.y+120);
+  /* skin name under hero: two short lines that stay inside the left half */
+  var capW=Math.max(200,(B.bx-290)-48);
+  ctx.textAlign="center";ctx.fillStyle="#ffe9a0";fitFont(s.name,12.5,true,capW);ctx.fillText(s.name,B.hero.x,640);
+  ctx.fillStyle="#cfc3e6";fitFont(s.desc,10.5,false,capW);ctx.fillText(s.desc,B.hero.x,682);
   /* gate selector */
   if(lobbySelOptions().indexOf(LSEL)<0)LSEL=lobbySelOptions()[0];
   var multi=lobbySelOptions().length>1;
@@ -4002,7 +4051,7 @@ function gemShopTap(p){
 function drawLevelUp(){
   if(LAND){drawLevelUpLand();return;}
   drawWorld();drawHUD();
-  ctx.fillStyle="rgba(6,3,13,.78)";ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="rgba(6,3,13,.78)";fillScreen();
   ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font="bold 34px Nunito, 'Trebuchet MS', sans-serif";
   ctx.fillText("LEVEL UP!",W/2,240);
   ctx.font="16px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle="#e8dff5";ctx.fillText("Choose one boon:",W/2,270);
@@ -4018,7 +4067,7 @@ function drawLevelUp(){
 function drawEnd(won){
   if(LAND){drawEndLand(won);return;}
   drawWorld();
-  ctx.fillStyle="rgba(6,3,13,.8)";ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="rgba(6,3,13,.8)";fillScreen();
   ctx.textAlign="center";
   ctx.fillStyle=won?"#ffd700":"#ff5a5a";ctx.font="bold 40px Nunito, 'Trebuchet MS', sans-serif";
   ctx.fillText(won?"RIFT SEALED!":"THE EMBER FALLS",W/2,300);
@@ -4362,7 +4411,7 @@ function talTapLand(p){
 /* LEVEL UP: three tall cards side by side */
 function lvlRects(){var n=G.levelChoices.length,cw=Math.floor((W-32-(n-1)*20)/n),o=[];for(var i=0;i<n;i++)o.push({x:16+i*(cw+20),y:150,w:cw,h:H-150-30});return o;}
 function drawLevelUpLand(){
-  ctx.fillStyle="#06030d";ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="#06030d";fillScreen();
   ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font="bold "+Math.round(26/scale)+"px Cinzel, Georgia, serif";ctx.fillText("LEVEL UP!",W/2,72);
   ctx.fillStyle="#efe8ff";ctx.font=UF(14,true);ctx.fillText("Tap one boon",W/2,108);
   var R=lvlRects();
@@ -4380,7 +4429,7 @@ function levelTapLand(p){var R=lvlRects();for(var j=0;j<R.length;j++)if(hitBtn(R
 function pauseRects(){var th=TH(),bh=Math.max(th,80),gap=14,x=W/2-230,y0=150,names=["RESUME","CHARACTER & BAG","CHRONICLE","ABANDON RUN"],o=[];
   for(var i=0;i<4;i++)o.push({x:x,y:y0+i*(bh+gap),w:460,h:bh,label:names[i]});return o;}
 function drawPauseLand(){
-  ctx.fillStyle="#06030d";ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="#06030d";fillScreen();
   ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font="bold "+Math.round(26/scale)+"px Cinzel, Georgia, serif";ctx.fillText("PAUSED",W/2,76);
   ctx.fillStyle="#b8a8d8";ctx.font=UF(12,false);ctx.fillText("Gate "+G.act+" \u00b7 "+storyBeat(G.act-1).act,W/2,110);
   var R=pauseRects();
@@ -4438,7 +4487,7 @@ function drawStoryLand(){
 /* DEATH / WIN */
 function endRects(){var th=TH();return [{x:W/2-230,y:H-2*th-48,w:460,h:th},{x:W/2-230,y:H-th-24,w:460,h:th}];}
 function drawEndLand(won){
-  drawWorld();ctx.fillStyle="rgba(6,3,13,.9)";ctx.fillRect(0,0,W,H);
+  drawWorld();ctx.fillStyle="rgba(6,3,13,.9)";fillScreen();
   ctx.textAlign="center";ctx.fillStyle=won?"#ffd700":"#ff6a6a";ctx.font="bold "+Math.round(26/scale)+"px Cinzel, Georgia, serif";ctx.fillText(won?"RIFT SEALED!":"THE EMBER FALLS",W/2,100);
   ctx.fillStyle="#e8dff5";ctx.font=UF(14,false);ctx.fillText("Level "+G.hero.level+"  \u00b7  Kills "+G.kills,W/2,162);
   ctx.fillStyle="#ffd700";ctx.font=UF(14,true);ctx.fillText("+"+fmt(G.goldRun)+" gold",W/2,206);
@@ -4940,6 +4989,8 @@ function frame(now){
   var dt=Math.min(.05,(now-last)/1000);last=now;fxWatch(dt);
   var wantLand=LSTATE(); /* recompute letterbox/landscape whenever the game state flips */
   if(wantLand!==LAND)resize();
+  /* the iPhone reports its notch margins late and without a resize event: re-check twice a second */
+  if((frame.n=(frame.n||0)+1)%30===0&&layoutKey()!==RKEY)resize();
   ctx.setTransform(1,0,0,1,0,0);
   ctx.fillStyle="#06030d";ctx.fillRect(0,0,cv.width,cv.height);
   ctx.setTransform(dpr*scale,0,0,dpr*scale,dpr*offX,dpr*offY);
