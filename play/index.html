@@ -271,12 +271,23 @@ function lobbySelOptions(){var o=[];if(SAVE.run&&SAVE.run.act)o.push(0);for(var 
 function lobbySelStep(d){var o=lobbySelOptions(),i=o.indexOf(LSEL);if(i<0)i=0;LSEL=o[(i+d+o.length)%o.length];}
 function lobbySelLabel(){
   if(LSEL===0&&SAVE.run)return "CONTINUE SAVED RUN  ·  GATE "+SAVE.run.act+"  ·  LV "+SAVE.run.level;
-  return "START AT GATE "+LSEL+(LSEL>1?"  (+"+((LSEL-1)*3)+" boons)":"");
+  /* GATE-SWITCHER FIX (Dec 18): catch-up boons exist only when starting at the HIGHEST
+     unlocked gate (they are what keeps a deep gate playable). Starting lower grants nothing. */
+  return "START AT GATE "+LSEL+((LSEL>1&&LSEL===maxGate())?"  (+"+((LSEL-1)*3)+" catch-up boons)":"");
 }
 function saveCheckpoint(){
   if(!G)return;var h=G.hero;
   SAVE.gold+=G.goldRun;SAVE.gems+=G.gemRun;G.goldRun=0;G.gemRun=0; /* bank loot so reloading cannot duplicate it */
-  SAVE.run={act:G.act,level:h.level,xp:h.xp,xpNext:h.xpNext,proj:h.proj,pierce:h.pierce,ms:h.ms,base:JSON.parse(JSON.stringify(h.base))};
+  /* GATE-SWITCHER FIX (Dec 18): anything granted by the start-gate choice (catch-up boons,
+     Veteran's Start boons, and the free levels they came with) is stripped before the
+     checkpoint is written, so it can never leak into the save or a later run. */
+  var base=JSON.parse(JSON.stringify(h.base)),lvl=h.level,proj=h.proj,pierce=h.pierce,ms=h.ms,sb=G.startBonus;
+  if(sb&&sb.b0&&sb.b1){
+    for(var k in sb.b1)base[k]=sb.b0[k]+(base[k]-sb.b1[k]);
+    lvl=Math.max(1,lvl-sb.levels);
+    proj=Math.max(1,sb.p0[0]+(proj-sb.p1[0]));pierce=Math.max(0,sb.p0[1]+(pierce-sb.p1[1]));ms=Math.min(.9,sb.p0[2]+(ms-sb.p1[2]));
+  }
+  SAVE.run={act:G.act,level:lvl,xp:Math.min(h.xp,xpNeed(lvl)-1),xpNext:xpNeed(lvl),proj:proj,pierce:pierce,ms:ms,base:base};
   LSEL=0;saveWrite();
 }
 function prepareGate(n){
@@ -427,19 +438,34 @@ function rollModifiers(){
   G.modName=m?m.n:null;G.modDesc=m?m.desc:null;
   if(m)m.apply();
 }
+/* GATE-SWITCHER FIX (Dec 18): catch-up boons are granted ONLY when starting at the highest
+   unlocked gate (deep gates are tuned around them). Starting lower gives no free boons.
+   The ledger (b0/p0 before any grant, b1/p1 after) is taken by newGame so saveCheckpoint
+   can subtract exactly what the start granted — nothing ever reaches the save or a later run. */
 function applyStartGate(n){
   prepareGate(n);
-  var boons=(n-1)*3;
-  for(var i=0;i<boons;i++){var c=UPGRADES[Math.floor(Math.random()*UPGRADES.length)];applyBoon(c);}
-  G.hero.level=1+boons;G.hero.xp=0;G.hero.xpNext=Math.floor(34*Math.pow(1.45,G.hero.level-1));
-  G.pendingLevels=0;recomputeHero();G.hero.hp=G.hero.maxhp;
+  if(n>=maxGate()&&n>1){
+    var boons=(n-1)*3;
+    for(var i=0;i<boons;i++){var c=UPGRADES[Math.floor(Math.random()*UPGRADES.length)];applyBoon(c);}
+    G.hero.level=1+boons;G.hero.xp=0;G.hero.xpNext=xpNeed(G.hero.level);
+    G.pendingLevels=0;recomputeHero();G.hero.hp=G.hero.maxhp;
+  }
 }
 function loadCheckpoint(){
   var r=SAVE.run,h=G.hero;
-  h.base=r.base;h.level=r.level;h.xp=r.xp;h.xpNext=r.xpNext;h.proj=r.proj;h.pierce=r.pierce;h.ms=r.ms;
+  /* SAVE MIGRATION (Dec 18): a run saved before the XP rework still carries the old, huge
+     xpNext. Always recompute it from the level so an existing saved run uses the new curve. */
+  h.base=r.base;h.level=r.level;h.xpNext=xpNeed(r.level);h.xp=Math.max(0,Math.min(r.xp||0,h.xpNext-1));h.proj=r.proj;h.pierce=r.pierce;h.ms=r.ms;
   G.pendingLevels=0;prepareGate(r.act);recomputeHero();h.hp=h.maxhp;
 }
 function skinById(id){for(var i=0;i<SKINS.length;i++)if(SKINS[i].id===id)return SKINS[i];return SKINS[0];}
+/* ---------- XP CURVE (Dec 18): the old 34*1.45^(L-1) reached 2.8 BILLION XP by level 50
+   while kills always gave 4-12 flat — level 50 was unreachable in a lifetime. New curve:
+   gentle early ramp (same feel through ~level 8), then near-linear growth. With kill XP
+   now scaled by gate (see spawnEnemy), level 50 lands in roughly 1-2 deep runs.
+   Boon picks now happen every 5 levels; other level-ups give a small auto stat bump. */
+function xpNeed(l){return Math.round(30*Math.pow(1.22,Math.min(10,l-1))+(l>10?26*(l-10):0));}
+function boonLevel(l){return l%5===0;} /* boon screen only on 5, 10, 15, 20 … */
 
 /* ---------- Utility ---------- */
 function clamp(v,a,b){return v<a?a:(v>b?b:v);}
@@ -590,8 +616,11 @@ function invAdd(it){
   }
   SAVE.inv.push(c);
   if(SAVE.inv.length>INV_MAX){
+    /* GEM REFUND (Dec 18): the auto-sold piece's socketed gems go back to the bag
+       BEFORE the overflow sale, so they stack into the room just freed if they fit. */
     var wi=0;for(var i=1;i<SAVE.inv.length;i++)if(sellValue(SAVE.inv[i])<sellValue(SAVE.inv[wi]))wi=i;
     var sold=SAVE.inv.splice(wi,1)[0];
+    returnSocketedGems(sold);
     var gv=sellValue(sold);
     if(G){G.goldRun+=gv;floatText(G.hero.x,G.hero.y-40,"BAG FULL — sold "+sold.name+" +"+gv+"g","#ffd700");}
     else SAVE.gold+=gv;
@@ -599,10 +628,23 @@ function invAdd(it){
   saveWrite();
 }
 function sellValue(it){return Math.round((it.gold||20)*1.5);}
+/* GEM REFUND (Dec 18): selling a socketed piece of gear returns its gems to the bag
+   first (respecting the 99 stack cap). Overflow that cannot fit is lost — the bag
+   must never exceed INV_MAX. Returns how many gems were recovered. */
+function returnSocketedGems(it){
+  if(!it||it.slot==="gem"||!it.gems)return 0;
+  var back=0;
+  for(var g=it.gems.length-1;g>=0;g--){var gm=it.gems[g];if(!gm)continue;
+    if(gemCanStore(gm)){invAdd(makeGemFrom(gm));it.gems[g]=null;back++;}
+  }
+  return back;
+}
 function invSell(i){
   var it=SAVE.inv[i];if(!it)return;
   if(it.slot==="gem"&&(it.n||1)>1)it.n=(it.n||1)-1; /* sell one gem from the stack */
   else SAVE.inv.splice(i,1);
+  var gemsBack=returnSocketedGems(it); /* refund socketed gems before the gold lands */
+  if(gemsBack>0&&G)floatText(G.hero.x,G.hero.y-40,"+"+gemsBack+" gem"+(gemsBack>1?"s":"")+" back to bag","#5ad2ff");
   var gv=sellValue(it);
   if(G)G.goldRun+=gv;else SAVE.gold+=gv;
   SFX.buy();saveWrite();
@@ -808,7 +850,7 @@ function storyBeat(act){ // acts beyond the written ones get procedural echoes
 function newGame(){
   G={
     t:0,paused:false,shake:0,flash:0,banner:"",bannerT:0,
-    hero:{x:1200,y:900,r:16,hp:100,maxhp:100,speed:235,level:1,xp:0,xpNext:34,
+    hero:{x:1200,y:900,r:16,hp:100,maxhp:100,speed:235,level:1,xp:0,xpNext:xpNeed(1),
       dmg:14,rate:2.6,proj:1,ms:.9,pierce:0,magnet:70,armor:0,regen:0,crit:.05,
       cd:0,ifr:0,dashT:0,dashCd:0,hurtT:0,face:0,walkT:0,weapon:null,armorItem:null,
       base:{dmg:14,rate:2.6,crit:.05,maxhp:100,armor:0,regen:0,speed:235,magnet:70}},
@@ -828,8 +870,17 @@ function newGame(){
   else{
     STATE="play";
     if(LSEL===0&&SAVE.run&&SAVE.run.act)loadCheckpoint();
-    else{if(LSEL<1)LSEL=1;if(LSEL>maxGate())LSEL=maxGate();if(LSEL>1)applyStartGate(LSEL);
-      var vs=Math.round(tal("headstart"));if(vs>0){for(var vi=0;vi<vs;vi++)applyBoon(pick(1,UPGRADES)[0]);G.hero.hp=G.hero.maxhp;}}
+    else{if(LSEL<1)LSEL=1;if(LSEL>maxGate())LSEL=maxGate();
+      /* GATE-SWITCHER FIX (Dec 18): catch-up boons exist only at the highest gate, and every
+         stat granted at start time (catch-up + Veteran's Start) is ledgered here as a
+         before/after delta so saveCheckpoint can strip exactly that — nothing from a
+         start-gate choice ever reaches the save, the checkpoint, or a later run. */
+      var vs=Math.round(tal("headstart"));
+      var catchUp=LSEL>1&&LSEL===maxGate();
+      if(catchUp||vs>0)G.startBonus={b0:JSON.parse(JSON.stringify(G.hero.base)),p0:[G.hero.proj,G.hero.pierce,G.hero.ms],levels:catchUp?(LSEL-1)*3:0};
+      if(vs>0){for(var vi=0;vi<vs;vi++)applyBoon(pick(1,UPGRADES)[0]);G.hero.hp=G.hero.maxhp;}
+      if(LSEL>1)applyStartGate(LSEL);
+      if(G.startBonus){G.startBonus.b1=JSON.parse(JSON.stringify(G.hero.base));G.startBonus.p1=[G.hero.proj,G.hero.pierce,G.hero.ms];}}
   }
 }
 var UPGRADES=[
@@ -844,7 +895,7 @@ var UPGRADES=[
  {id:"crit",  name:"Halo Focus",     desc:"+10% crit chance",   icon:"✧", apply:function(h){h.crit+=0.10;}},
  {id:"pierce",name:"Phase Bolts",    desc:"Bolts pierce +1 foe",icon:"⟫", apply:function(h){h.pierce++;}},
  {id:"dash",  name:"Blink Mantle",   desc:"Dash recharges 50% faster",icon:"»", apply:function(h){h.ms=Math.max(.45,h.ms*.5);}},
- {id:"heal",  name:"Rift Feast",     desc:"Heal 40 HP now",     icon:"✿", apply:function(h){h.hp=Math.min(h.maxhp,h.hp+40);}}
+ {id:"heal",  name:"Rift Feast",     desc:"Heal 40 HP now",     icon:"✿", apply:function(h){h.hp=Math.min(h.maxhp,h.hp+40);h.base.regen+=0.1;}}
 ];
 
 /* ---------- Talent tree (permanent, bought with gold in the lobby) ---------- */
@@ -1125,12 +1176,25 @@ function spawnEnemy(forceType){
   /* BUG FIX: when the camera sits on a world edge the drop point was outside the arena, leaving
      foes stuck where the hero's clamp can never reach them. Keep drops inside the world. */
   x=clamp(x,64,2400-64);y=clamp(y,64,1800-64);
-  var scaleF=(1+Math.min(2.2,G.t/240))*Math.pow(1.35,(G.act||1)-1);
+  /* DIFFICULTY FLATTEN (Dec 18): the old curve was Math.pow(1.35, act-1) for HP and
+     Math.pow(1.12, act-1) for damage — at gate 20 a plain husk had 299x its gate-1 HP
+     (7,762) and the boss 3.8M HP with 827-damage bullets, an impassable wall.
+     Hero power saturates around gate ~18-20 (level 50, projectile cap, gear ceiling),
+     so the enemy curve now saturates at the same place: HP 1.22x/gate capped at 40x,
+     damage 1.05x/gate capped at 2.2x. Deeper gates stay hard via density and the
+     in-run time factor, not runaway stats.
+     KILL XP scales with the same curve (capped 25x; old: a flat 4-12 forever), so
+     leveling keeps pace with the enemies instead of stalling out. */
+  var act=(G.act||1);
+  var scaleF=(1+Math.min(2.2,G.t/240))*Math.min(40,Math.pow(1.22,act-1));
   if(G.modHp)scaleF*=G.modHp;
+  var dmgF=Math.min(2.2,Math.pow(1.05,act-1));
+  var xpF=Math.min(25,Math.pow(1.22,act-1));
   /* DROPSHIP ARRIVAL: the foe is not placed yet. A ship flies in from off-screen,
      hovers over the drop point, beams the foe down, then leaves. */
+  if(G.ships&&G.ships.length>=5)return; /* SPAWN PACE (Dec 18): back-pressure — at most 5 ships inbound so a quick start cannot flood */
   var en={type:type,x:x,y:y,r:base.r,hp:base.hp*scaleF,maxhp:base.hp*scaleF,
-    sp:base.sp*rand(.85,1.15),dmg:base.dmg*Math.pow(1.12,(G.act||1)-1),xp:base.xp,gold:base.gold,ranged:!!base.ranged,
+    sp:base.sp*rand(.85,1.15),dmg:base.dmg*dmgF,xp:Math.round(base.xp*xpF),gold:base.gold,ranged:!!base.ranged,
     shootCd:rand(1,2.5),hitT:0,wob:rand(0,Math.PI*2),lungeT:0,warp:0.9,weave:!!base.weave};
   en.sp*= (G.modEnemySp||1); /* gate modifier: frenzy speed */
   if(G.modAllAffix&&!en.affix){ /* gate modifier: elite — force an affix on every foe */
@@ -1213,10 +1277,14 @@ var BOSS_STYLES=[
 ];
 function spawnBoss(){
   G.bossSpawned=true;SFX.boss();
-  var a=G.act||1,m=Math.pow(1.55,a-1);
+  /* DIFFICULTY FLATTEN (Dec 18): old boss HP was Math.pow(1.55,a-1) — the gate-20 boss
+     had ~3.8M HP while a play-through hero fields ~10k DPS: an impassable wall. New:
+     1.30x per gate capped at 150x (142,500 HP), which lands exactly where hero power
+     saturates; damage 1.05x/gate capped at 2.2x. Boss XP/gold follow the enemy XP curve. */
+  var a=G.act||1,m=Math.min(150,Math.pow(1.30,a-1)),dm=Math.min(2.2,Math.pow(1.05,a-1)),mx=Math.min(25,Math.pow(1.22,a-1));
   var bs=BOSS_STYLES[(a-1)%BOSS_STYLES.length];
   G.banner=a===1?"THE "+bs.name.toUpperCase()+" AWAKENS":"GATE "+a+" — "+bs.name.toUpperCase()+" STIRS";G.bannerT=3;
-  G.enemies.push({type:"boss",bcol:bs.col,btrim:bs.trim,bname:bs.name,shape:bs.shape,atk:bs.atk,x:G.hero.x,y:G.hero.y-320,r:38+Math.min(16,a*2),hp:Math.round(950*m),maxhp:Math.round(950*m),sp:52+a*3,dmg:22+a*4,xp:100*a,gold:[120*a,200*a],
+  G.enemies.push({type:"boss",bcol:bs.col,btrim:bs.trim,bname:bs.name,shape:bs.shape,atk:bs.atk,x:G.hero.x,y:G.hero.y-320,r:38+Math.min(16,a*2),hp:Math.round(950*m),maxhp:Math.round(950*m),sp:52+a*3,dmg:Math.round((22+a*4)*dm),xp:Math.round(100*mx*a),gold:[Math.round(120*mx*a),Math.round(200*mx*a)],
     ranged:true,shootCd:1.5,hitT:0,wob:0,lungeT:0,boss:true,atkT:0,phase:0,ang:0});
 }
 /* Boss attack patterns: called every frame from the enemy loop in place of the generic ranged shot. */
@@ -1357,9 +1425,24 @@ function lvlLockVeil(){
 }
 function addXP(v){
   var h=G.hero;h.xp+=v*(zoneMod(G.area).xp||1)*(1+tal("xp"));
-  /* BUG FIX: several level-ups from one pickup used to overwrite the boon choice. Pending levels are queued. */
-  while(h.xp>=h.xpNext){h.xp-=h.xpNext;h.level++;h.xpNext=Math.floor(34*Math.pow(1.45,h.level-1));h.hp=Math.min(h.maxhp,h.hp+10);G.pendingLevels=(G.pendingLevels||0)+1;}
+  /* BUG FIX: several level-ups from one pickup used to overwrite the boon choice. Pending levels are queued.
+     BOON PACE (Dec 18): only multiples of 5 open the boon screen; every other level-up is a
+     small automatic stat gain with a brief notice and NO pause. */
+  while(h.xp>=h.xpNext){
+    h.xp-=h.xpNext;h.level++;h.xpNext=xpNeed(h.level);h.hp=Math.min(h.maxhp,h.hp+10);
+    if(boonLevel(h.level))G.pendingLevels=(G.pendingLevels||0)+1;
+    else autoLevelBump();
+  }
   if(G.pendingLevels>0&&STATE==="play"){openLevelUp();SFX.level();}
+}
+/* The quiet level-up between boon picks: +2 base damage, +8 max HP, +1.5% crit, +0.2 regen. */
+function autoLevelBump(){
+  var h=G.hero,b=h.base;
+  b.dmg+=2;b.maxhp+=8;b.crit+=0.015;b.regen+=0.2;
+  recomputeHero();h.hp=Math.min(h.maxhp,h.hp+8);
+  floatText(h.x,h.y-64,"LEVEL "+h.level+"  ·  +2 DMG · +8 HP","#a78bfa");
+  burst(h.x,h.y-40,"#a78bfa",8,120);
+  G.fx.push({k:"ring",x:h.x,y:h.y,r:80,t:0,life:.4,col:"#a78bfa"});
 }
 function applyBoon(c){
   var h=G.hero,b=h.base;
@@ -1438,12 +1521,12 @@ function killEnemy(e){
   questEvent("kill",e.boss);
   if(tal("tithe")>0&&G.hero.hp>0)G.hero.hp=Math.min(G.hero.maxhp,G.hero.hp+tal("tithe"));
   var g=Math.round(irand(e.gold[0],e.gold[1])*zoneMod(G.area).gold*(1+tal("gold"))*(G.modGold||1));G.goldRun+=g;
-  var xpMul=(zoneMod(G.area).xp||1)*(G.modXp||1);
+  var xpMul=(G.modXp||1); /* FIX (Dec 18): this multiplier was computed but never applied — TREASURE's +50% XP did nothing */
   burst(e.x,e.y,e.boss?"#ffd700":"#c4b5fd",e.boss?40:16);G.fx.push({k:"ring",x:e.x,y:e.y,r:e.boss?150:e.r*3.2,t:0,life:e.boss?.5:.28,col:EN_COL[e.type]||"#c4b5fd"});G.fx.push({k:"spark",x:e.x,y:e.y,a:rand(0,6.28),t:0,life:.3,col:"#ffffff",n:e.boss?16:8,all:1});
   floatText(e.x,e.y-16,"+"+g+"g","#ffd700");
   // XP shards split for magnet feel
   var n=e.boss?8:Math.max(1,Math.ceil(e.xp/5));
-  for(var i=0;i<n;i++)G.shards.push({x:e.x+rand(-14,14),y:e.y+rand(-14,14),v:e.xp/n,vx:rand(-40,40),vy:rand(-40,40),t:0});
+  for(var i=0;i<n;i++)G.shards.push({x:e.x+rand(-14,14),y:e.y+rand(-14,14),v:e.xp/n*xpMul,vx:rand(-40,40),vy:rand(-40,40),t:0});
   if(e.boss){
     if(Math.random()<0.04*(1+tal("gemfind")))G.gems.push({x:e.x+rand(-40,40),y:e.y+rand(-40,40),v:1}); /* skin gems: was 35% (Dec 12), originally 3 guaranteed */
     dropLoot(e.x+rand(-30,30),e.y+rand(-30,30),2);
@@ -1535,6 +1618,11 @@ function update(dt){
   updateAbilities(dt);if(STATE!=="play")return;
 
   /* --- spawner --- */
+  /* SPAWN PACE (Dec 18): first contact within ~1.5s of a gate starting (was ~3.4s: 2.4s
+     interval + dropship fly-in). The accumulator starts half a spawn ahead, so the first
+     ship leaves almost immediately and beams its foe down ~1.3s in. Everything after that
+     keeps the old ramp, so it is a quicker start, not a flood. */
+  if(!G.spawnedFirst&&G.t>0.35){G.spawnedFirst=true;spawnEnemy();}
   G.spawnAcc+=dt*(1+G.t/180)*(G.modSpawn||1);
   var interval=Math.max(.55,2.4-G.t/60);
   var inbound=G.ships?G.ships.length:0;
@@ -3271,12 +3359,19 @@ function drawWorld(){
     ctx.fillStyle="#5ad2ff";ctx.save();ctx.translate(g.x,g.y);ctx.rotate(Math.PI/4);ctx.fillRect(-6,-6,12,12);ctx.fillStyle="rgba(255,255,255,.55)";ctx.fillRect(-6,-6,12,4);ctx.restore();}
   var LBL=[];
   for(var L=0;L<G.loot.length;L++){var it=G.loot[L];
-    var bob=Math.sin(it.t*3)*3;
-    ctx.fillStyle="rgba(0,0,0,.55)";ctx.beginPath();ctx.ellipse(it.x,it.y+14,10,4,0,0,7);ctx.fill();
+    /* LOOT VISIBILITY (Dec 18): bigger icons, dark outline, rarity-coloured glow and a
+     gentle pulse, so drops never blend into the floor. Commons get a modest halo;
+     rare+ keep their tiered beams from lootBack on top of it. */
+    var bob=Math.sin(it.t*3)*3,pulse=1+.08*Math.sin(it.t*4);
+    ctx.fillStyle="rgba(0,0,0,.55)";ctx.beginPath();ctx.ellipse(it.x,it.y+14,13*pulse,5,0,0,7);ctx.fill();
     if(it.slot==="gem")drawGemBeacon(it.x,it.y,it.t,it.col,1);
+    glow(it.x,it.y,26*pulse,it.col,it.slot==="gem"?.65:.45);
     lootBack(it);
-    if(it.slot==="gem"){ctx.fillStyle=it.col;ctx.save();ctx.translate(it.x,it.y+bob);ctx.rotate(Math.PI/4);ctx.shadowColor=it.col;ctx.shadowBlur=10;ctx.fillRect(-7,-7,14,14);ctx.restore();}
-    else drawLootIcon(it.x,it.y+bob,it,1+it.tierIdx*.22);
+    if(it.slot==="gem"){ctx.fillStyle=it.col;ctx.save();ctx.translate(it.x,it.y+bob);ctx.rotate(Math.PI/4);
+      ctx.shadowColor=it.col;ctx.shadowBlur=14;ctx.fillRect(-8,-8,16,16);
+      ctx.shadowBlur=0;ctx.strokeStyle="rgba(8,4,16,.9)";ctx.lineWidth=2;ctx.strokeRect(-8,-8,16,16);
+      ctx.fillStyle="rgba(255,255,255,.55)";ctx.fillRect(-8,-8,16,5);ctx.restore();}
+    else drawLootIcon(it.x,it.y+bob,it,(1.45+it.tierIdx*.22)*pulse);
     // plain-language tag: green UPGRADE arrow if better than what you wear, else BAG
     ctx.textAlign="center";ctx.font="bold 11px Nunito, 'Trebuchet MS', sans-serif";
     var ty=it.slot!=="gem"&&it.tierIdx>=1?it.y-46-it.tierIdx*5:it.y-50,stg=0;
@@ -3340,6 +3435,27 @@ function drawWorld(){
 }
 /* HUD PANEL: soft translucent rounded plate so HUD text never fights the live
    game field behind it (readability pass Nov 29). */
+/* HEART ICON (Dec 18): hand-drawn celestial heart for the HP bar — two circular lobes
+   meeting in a point, with a spark highlight and a dark rim. No emoji, no text glyph.
+   Drawn centred on (x,y); r is the half-width. Fits the dark celestial palette. */
+function drawHeartIcon(x,y,r){
+  var pulse=1+0.05*Math.sin((G?G.t:performance.now()/1000)*4);
+  ctx.save();ctx.translate(x,y);ctx.scale(pulse,pulse);
+  ctx.beginPath();
+  ctx.moveTo(0,r*.92);
+  ctx.bezierCurveTo(-r*1.25,r*.1,-r*.92,-r*.85,0,-r*.42);
+  ctx.bezierCurveTo(r*.92,-r*.85,r*1.25,r*.1,0,r*.92);
+  ctx.closePath();
+  ctx.shadowColor="#ff5a7a";ctx.shadowBlur=7;
+  var gd=ctx.createLinearGradient(0,-r,0,r);
+  gd.addColorStop(0,"#ff8aa8");gd.addColorStop(1,"#c9304c");
+  ctx.fillStyle=gd;ctx.fill();
+  ctx.shadowBlur=0;
+  ctx.lineWidth=r*.16;ctx.strokeStyle="rgba(20,6,14,.85)";ctx.stroke();
+  ctx.beginPath();ctx.arc(-r*.36,-r*.28,r*.16,0,7);
+  ctx.fillStyle="rgba(255,255,255,.85)";ctx.fill();
+  ctx.restore();
+}
 function hudPanel(x,y,w,h2){
   ctx.fillStyle="rgba(20,14,40,.50)";
   if(ctx.roundRect){ctx.beginPath();ctx.roundRect(x,y,w,h2,10);ctx.fill();}
@@ -3373,8 +3489,9 @@ function drawHUD(){
   var hpPct=Math.max(0,h.hp/h.maxhp);
   ctx.fillStyle="#2a1c3a";ctx.fillRect(14,14,220,24);
   ctx.fillStyle=hpPct<.3?"#e0303f":"#c93a58";ctx.fillRect(14,14,220*hpPct,24);
+  drawHeartIcon(30,26,9);
   ctx.fillStyle="#fff";ctx.font="bold 14px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="left";
-  ctx.fillText("♥ "+Math.ceil(h.hp)+" / "+h.maxhp,22,31);
+  ctx.fillText(Math.ceil(h.hp)+" / "+h.maxhp,46,31);
   // XP bar
   ctx.fillStyle="#2a1c3a";ctx.fillRect(14,44,220,12);
   ctx.fillStyle="#a78bfa";ctx.fillRect(14,44,220*Math.min(1,h.xp/h.xpNext),12);
@@ -4513,8 +4630,9 @@ function drawHUDLand(h){
   var hpPct=Math.max(0,h.hp/h.maxhp);
   rrect(LX,P+14,BW,40,9);ctx.fillStyle="#2a1c3a";ctx.fill();
   if(hpPct>0){ctx.save();rrect(LX,P+14,BW,40,9);ctx.clip();ctx.fillStyle=hpPct<.3?"#e0303f":"#bf3552";ctx.fillRect(LX,P+14,BW*hpPct,40);ctx.restore();}
+  drawHeartIcon(LX+14,P+34,7.5);
   ctx.fillStyle="#fff";ctx.font=UF(13,true);ctx.textAlign="center";ctx.textBaseline="middle";
-  ctx.shadowColor="rgba(0,0,0,.85)";ctx.shadowBlur=4;ctx.fillText("\u2665 "+Math.ceil(h.hp)+" / "+h.maxhp,LX+BW/2,P+35);ctx.shadowBlur=0;
+  ctx.shadowColor="rgba(0,0,0,.85)";ctx.shadowBlur=4;ctx.fillText(Math.ceil(h.hp)+" / "+h.maxhp,LX+BW/2+8,P+35);ctx.shadowBlur=0;
   rrect(LX,P+64,BW,14,7);ctx.fillStyle="#3b2a5a";ctx.fill();ctx.strokeStyle="rgba(196,181,253,.5)";ctx.lineWidth=1.5;ctx.stroke();
   var xp=Math.min(1,h.xp/h.xpNext);if(xp>0){ctx.save();rrect(LX,P+64,BW,14,7);ctx.clip();ctx.fillStyle="#a78bfa";ctx.fillRect(LX,P+64,BW*xp,14);ctx.restore();}
   ctx.textBaseline="alphabetic";ctx.textAlign="left";ctx.fillStyle="#f6f0ff";ctx.font=UF(12.5,true);ctx.fillText("LV "+h.level,LX+2,P+112);
