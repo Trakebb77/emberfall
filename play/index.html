@@ -161,7 +161,7 @@ function fillScreen(){ctx.fillRect(-BLEED.l-1,-BLEED.t-1,W+BLEED.l+BLEED.r+2,H+B
 /* LANDSCAPE FIX (Dec 6): talents/skills/forge were missing here, so those screens
    flipped the canvas back to the 720x900 portrait letterbox INSIDE a landscape
    window (squished to ~40% height) and their layouts overflowed the 720 design. */
-var LMENU_STATES=["lobby","shop","gemshop","help","char","bag","story","chronicle","dead","win","levelup","talents","skills","forge","loadout"];
+var LMENU_STATES=["lobby","shop","gemshop","help","char","bag","story","chronicle","dead","win","levelup","talents","skills","forge","loadout","craft"]; /* BATCH 2b: the bench joins the dynamic landscape design (was missing like talents was) */
 resize(); /* must run after LMENU_STATES exists */
 function S(x){return {x:offX+x.x*scale,y:offY+x.y*scale};}
 
@@ -252,7 +252,7 @@ var RARS=[{n:"COMMON",c:"#9aa"},{n:"RARE",c:"#5ad2ff"},{n:"EPIC",c:"#a78bfa"},{n
 /* Shop order: rarity from lowest to highest, then price within each rarity. */
 SKINS.sort(function(a,b){return (a.rar||0)-(b.rar||0)||a.cost-b.cost;});
 var INV_MAX=32,GEM_STACK_MAX=99; /* bag slots; identical gems stack up to 99 per slot */
-var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"]};
+var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"],shards:0,perm:{},startedPrep:false};
 function saveLoad(){
   try{var s=localStorage.getItem(SAVE_KEY);if(s){var p=JSON.parse(s);if(p&&typeof p==="object"){for(var k in SAVE){if(p[k]!==undefined)SAVE[k]=p[k];}}}}
   catch(e){}
@@ -260,8 +260,11 @@ function saveLoad(){
   if(SAVE.owned.indexOf(SAVE.equipped)<0)SAVE.equipped="wraithlit";
   if(!Array.isArray(SAVE.inv))SAVE.inv=[];if(!Array.isArray(SAVE.paid))SAVE.paid=[];
   if(!SAVE.talents||typeof SAVE.talents!=="object"||Array.isArray(SAVE.talents))SAVE.talents={};
+  if(!SAVE.perm||typeof SAVE.perm!=="object"||Array.isArray(SAVE.perm))SAVE.perm={}; /* BATCH 2: permanent workshop upgrades */
+  if(typeof SAVE.shards!=="number"||SAVE.shards<0)SAVE.shards=0; /* BATCH 2: crafting shards */
   sanitizeLoadout();
   migrateGear();
+  INV_MAX=bagsNow(); /* BATCH 2 item 4: Deep Pockets ranks widen the bag immediately */
 }
 function saveWrite(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(SAVE));}catch(e){}}
 /* START GATE / CHECKPOINT: LSEL 0 = continue the saved run, n>=1 = start fresh at gate n (up to the deepest gate reached). */
@@ -688,6 +691,94 @@ function unsocketGem(slot,si){
   recomputeHero();saveWrite();SFX.buy();
 }
 function makeGemFrom(g){var gd=GEMS[g.gem];return {id:"g"+(ITEM_SEQ++),slot:"gem",gem:g.gem,grade:g.grade,tierIdx:g.grade,tierName:GEM_GRADE[g.grade],col:gd.col,name:GEM_GRADE[g.grade]+" "+gd.name,gold:30*(g.grade+1)};}
+/* ============================================================
+   BATCH 2 — ITEM 3: THE CRAFTING BENCH
+   Salvage gear into shards (amount by tier), upgrade an item's tier
+   (shards + gold), reroll one stat (shards), fuse 3 same gems into one
+   of the next grade. Shards live in SAVE.shards (permanent). Shards
+   picked up mid-run are banked on checkpoint/save and applied at
+   recomputeHero. Both SELL and SALVAGE return socketed gems.
+   ============================================================ */
+function gainShards(n){
+  n=Math.round(n*(1+perm("shard"))); /* BATCH 2 item 4: Shard Attunement multiplies all shard gains */
+  if(!G){SAVE.shards=(SAVE.shards||0)+n;saveWrite();return;}
+  SAVE.shards=(SAVE.shards||0)+n;G.shardPend+=n;saveWrite();
+  floatText(G.hero.x,G.hero.y-30,"+"+n+" \u2663 SHARDS","#9fe8ff");
+}
+function salvageYield(it){
+  if(!it)return 0;
+  if(it.slot==="gem")return [2,4,8][it.grade||0];
+  return [6,14,30,60][Math.min(3,it.tierIdx||0)]||6;
+}
+function craftSalvage(i){ /* SAVE.inv index */
+  var it=SAVE.inv[i];if(!it)return false;
+  returnSocketedGems(it); /* bench rule: gems come back before anything is destroyed */
+  var y=salvageYield(it);
+  if(it.slot==="gem"&&((it.n||1)>1))it.n=(it.n||1)-1;else SAVE.inv.splice(i,1);
+  gainShards(y);
+  if(CRAFT)CRAFT.toast={txt:"+"+y+" shards",t:1.4};
+  SFX.buy();saveWrite();return true;
+}
+function tierUpCost(it){ /* shards and gold to raise tierIdx by one */
+  var t=Math.min(3,(it.tierIdx||0)+1);
+  return {ti:t,shards:[10,30,80,160][t],gold:[150,400,1200,4000][t]};
+}
+function craftUpgrade(i){ /* bag index: raise the item's tier by one */
+  var it=SAVE.inv[i];if(!it)return false;
+  var c=tierUpCost(it);
+  if((it.tierIdx||0)>=3){if(CRAFT)CRAFT.toast={txt:"Already Legendary",t:1.4};SFX.deny();return false;}
+  if(SAVE.shards<c.shards){if(CRAFT)CRAFT.toast={txt:"Need "+c.shards+" shards",t:1.4};SFX.deny();return false;}
+  if(SAVE.gold<c.gold){if(CRAFT)CRAFT.toast={txt:"Need "+fmt(c.gold)+" gold",t:1.4};SFX.deny();return false;}
+  SAVE.shards-=c.shards;SAVE.gold-=c.gold;
+  var L=G?G.hero.level:1,m=TIERS[c.ti].mult;
+  it.tierIdx=c.ti;it.tierName=TIERS[c.ti].name;it.col=TIERS[c.ti].col;
+  var pool=SLOT_STATS[it.slot],n=1+(c.ti>=1?1:0)+(c.ti>=3?1:0);
+  it.stats={};
+  it.stats[pool[0]]=rollStat(pool[0],L,m,true);
+  for(var s=1;s<n&&s<pool.length;s++)it.stats[pool[s]]=rollStat(pool[s],L,m,false);
+  it.sockets=TIERS[c.ti].sock[it.sockets||0]||0; /* tiering up grants a socket slot for that tier */
+  while(it.gems.length<it.sockets)it.gems.push(null);
+  while(it.gems.length>it.sockets)it.gems.pop();
+  it.score=itemScore(it);
+  if(CRAFT)CRAFT.toast={txt:"Forged up to "+TIERS[c.ti].name,t:1.6};
+  SFX.buy();saveWrite();return true;
+}
+function craftReroll(i){ /* bag index: reroll ONE stat (the first non-main stat, else the main) */
+  var it=SAVE.inv[i];if(!it)return false;
+  var pool=SLOT_STATS[it.slot],keys=[];
+  for(var k in it.stats)keys.push(k);
+  if(!keys.length){if(CRAFT)CRAFT.toast={txt:"Nothing to reroll",t:1.4};SFX.deny();return false;}
+  var k2=keys.length>1?keys[irand(0,keys.length-1)]:keys[0];
+  var cost=10+(it.tierIdx||0)*10;
+  if(SAVE.shards<cost){if(CRAFT)CRAFT.toast={txt:"Need "+cost+" shards",t:1.4};SFX.deny();return false;}
+  SAVE.shards-=cost;
+  it.stats[k2]=rollStat(k2,G?G.hero.level:1,TIERS[it.tierIdx||0].mult,keys.length===1);
+  it.score=itemScore(it);
+  if(CRAFT)CRAFT.toast={txt:STAT_LABEL[k2]+" rerolled: "+statFmt(k2,it.stats[k2]),t:1.6};
+  SFX.buy();saveWrite();return true;
+}
+/* Gem fusion: 3 identical gems (type + grade) → 1 of the next grade. */
+function fuseCost(){return 8;} /* flat shard cost per fusion */
+function craftFuse(gem,grade){
+  grade=grade||0;
+  if(grade>=2){if(CRAFT)CRAFT.toast={txt:"Already Perfect grade",t:1.4};SFX.deny();return false;}
+  /* collect exactly 3 units (a stack can contribute several), bag order */
+  var need=3,have=0,units=[];
+  for(var i2=0;i2<SAVE.inv.length;i2++){var s2=SAVE.inv[i2];
+    if(s2.slot==="gem"&&s2.gem===gem&&(s2.grade||0)===grade){
+      for(var q2=0;q2<(s2.n||1)&&have<need;q2++,have++)units.push({i:i2});}}
+  if(have<need){if(CRAFT)CRAFT.toast={txt:"Need 3 matching gems",t:1.4};SFX.deny();return false;}
+  var cost=fuseCost();
+  if(SAVE.shards<cost){if(CRAFT)CRAFT.toast={txt:"Need "+cost+" shards",t:1.4};SFX.deny();return false;}
+  SAVE.shards-=cost;
+  /* remove three units, highest bag index first so stack indices stay valid */
+  units.sort(function(a,b){return b.i-a.i;});
+  for(var u=0;u<units.length;u++){var si=units[u].i,s3=SAVE.inv[si];
+    if((s3.n||1)>1)s3.n--;else SAVE.inv.splice(si,1);}
+  invAdd(makeGemFrom({gem:gem,grade:grade+1}));
+  if(CRAFT)CRAFT.toast={txt:"Fused → "+GEM_GRADE[grade+1]+" "+GEMS[gem].name,t:1.6};
+  SFX.buy();saveWrite();return true;
+}
 /* Sum of every worn piece (with gems). */
 function gearTotals(){
   var t={};for(var s=0;s<SLOTS.length;s++){var st=itemStats(SAVE.gear[SLOTS[s]]);for(var k in st)t[k]=(t[k]||0)+st[k];}
@@ -701,7 +792,7 @@ function recomputeHero(){
   var oldMax=h.maxhp;h.maxhp=Math.round((b.maxhp+(g.maxhp||0))*(1+tal("hp")));
   if(h.maxhp>oldMax)h.hp=Math.min(h.maxhp,h.hp+(h.maxhp-oldMax));h.hp=Math.min(h.hp,h.maxhp);
   h.armor=Math.min(.6,b.armor+(g.armor||0)+tal("armor"));h.regen=b.regen+(g.regen||0)+tal("regen");
-  h.speed=b.speed*(1+(g.speed||0));h.magnet=b.magnet+(g.magnet||0);
+  h.speed=b.speed*(1+(g.speed||0));h.magnet=b.magnet+(g.magnet||0)+perm("magnet")*15; /* BATCH 2 item 4: Ember Magnet */
 }
 /* Walk-over pickup: everything goes to the bag. The player chooses what to wear (Bag I / Character C). */
 function pickupLoot(it){
@@ -843,9 +934,10 @@ var STORY=[
   text:["There is no floor to the Rift. There never was.","Only gates, and Wardens, and the long way down","toward the half of you that fell further.","","Every gate sealed buys the world one more dawn.","Every shard sings a little more of the truth.","Descend, Wraithlit. The song is almost whole."]}
 ];
 function storyBeat(act){ // acts beyond the written ones get procedural echoes
-  if(act<STORY.length)return STORY[act];
-  return {act:"DESCENT "+(act-STORY.length+1),title:"The Rift Deepens",
+  var b=act<STORY.length?STORY[act]:{act:"DESCENT "+(act-STORY.length+1),title:"The Rift Deepens",
     text:["Gate "+act+" seals behind you. The shards now sing","in a chord no choir has ever held.","","The Wardens grow older, stranger, closer to the","source. The light below is not darkness at all —","it is too much light, waiting.","","There is no bottom. There is only further."]};
+  b._cat=b.act; /* BATCH 2: pause overlay shows the chapter without string hacks */
+  return b;
 }
 function newGame(){
   G={
@@ -856,14 +948,19 @@ function newGame(){
       base:{dmg:14,rate:2.6,crit:.05,maxhp:100,armor:0,regen:0,speed:235,magnet:70}},
     enemies:[],bullets:[],eBullets:[],shards:[],gems:[],loot:[],parts:[],floats:[],
     spawnT:0,spawnAcc:0,bossSpawned:false,bossDefeated:false,goldRun:0,gemRun:0,kills:0,
+    descent:null,portal:null,startedPrep:false,potCharge:0,potCd:0,shardPend:0,purseGiven:false,
     joy:{active:false,id:null,bx:0,by:0,jx:0,jy:0,dx:0,dy:0},
     fireTouch:false,dashBtn:{x:622,y:748,r:48*UIK,active:false},
     mouse:{x:1200,y:900,down:false},area:"Ember Vale",cam:{x:0,y:0},
     keys:{},levelChoices:[],killTarget:60,act:1,pauseSel:0,
-    ab:{nova:0,aegis:0,storm:0,blink:0,blast:0,mend:0,pull:0,volley:0},fx:[],trail:[],reviveLeft:(tal("revive")>0?1:0)+Math.round(tal("phoenix"))
+    ab:{nova:0,aegis:0,storm:0,blink:0,blast:0,mend:0,pull:0,volley:0},fx:[],trail:[],reviveLeft:(tal("revive")>0?1:0)+Math.round(tal("phoenix"))+perm("revival")
   };
   G.hero.aegisT=0;G.hero.stormT=0;G.hero.stormAcc=0;G.hero.kick=0;G.hero.pierce=tal("pierce");
   recomputeHero();
+  /* BATCH 2 item 4: permanent upgrades applied at every run start */
+  G.potCharge=Math.round(perm("potions"));
+  if(perm("purse")>0&&!G.purseGiven){G.goldRun+=100*perm("purse");G.purseGiven=true;}
+  startArrival(); /* BATCH 2 (item 2): every gate opens with the angel descent */
   questInit(); /* fresh run: chain starts at step 1 (prepareGate/loadCheckpoint also reset it) */
   G.banner=levelTheme().name.toUpperCase();G.bannerT=3;
   if(SAVE.chron<1){SAVE.chron=1;saveWrite();STATE="story";G.storyIdx=0;}
@@ -1057,6 +1154,7 @@ function hitEnemy(e,dmg,col){
 }
 function castAbility(id){
   if(!G||STATE!=="play"||G.paused||!ABIL[id]||G.ab[id]>0)return false;
+  if(descentLocks())return false; /* BATCH 2: abilities wait for the landing */
   var h=G.hero;G.ab[id]=abCd(id);
   if(id==="nova"){
     var dmg=h.dmg*3*(1+tal("novad")),list=G.enemies.slice();
@@ -1121,6 +1219,59 @@ function updateAbilities(dt){
   if(h.kick>0)h.kick=Math.max(0,h.kick-dt*8);
   if(h.dashT>0){G.trail.push({x:h.x,y:h.y,t:0});}
   for(var q=G.trail.length-1;q>=0;q--){G.trail[q].t+=dt;if(G.trail[q].t>.25)G.trail.splice(q,1);}
+}
+/* ---------- BATCH 2b — ITEM 3: the heal potion (G.potCharge finally usable) ----------
+   Charges come from the "Potion Charges" permanent track. drinkPotion() heals 40% of
+   max HP, spends one charge, starts a 1.5s cooldown; refused at 0 charges, on cooldown,
+   during the angel descent, or at full health. Key Q drinks on desktop when the potion
+   is actually usable and falls through to ability slot 1 otherwise, so the potion can
+   never shadow an ability. potRect()/potRectLand() are the single geometry source for
+   draw AND hit-testing on both layouts. */
+var POT_CD=1.5;
+function drinkPotion(){
+  if(!G||STATE!=="play"||G.paused)return false;
+  if(G.potCharge<=0||G.potCd>0)return false;
+  if(descentLocks())return false; /* no drinking while the angel is still descending */
+  var h=G.hero;
+  if(h.hp>=h.maxhp)return false; /* nothing to heal — do not waste a charge at full health */
+  var heal=Math.round(h.maxhp*0.4);
+  h.hp=Math.min(h.maxhp,h.hp+heal);
+  G.potCharge--;
+  G.potCd=POT_CD;
+  floatText(h.x,h.y-84,"+"+heal,"#7aff9a");
+  burst(h.x,h.y,"#7aff9a",12,120);
+  G.fx.push({k:"ring",x:h.x,y:h.y,r:70,t:0,life:.4,col:"#7aff9a"});
+  SFX.buy();
+  return true;
+}
+/* desktop potion rect: sits right of the Q/E/R+DASH plate (which spans design x 24..416
+   inside the UIK transform), same vertical band as the ability circles, clear of the
+   pause/BAG corner buttons. Portrait phones (COARSE, non-LAND) get no button — the
+   floating DASH occupies that corner; the potion stays desktop + LAND per the brief. */
+function potRect(){return {x:(24+392+14)*UIK,y:H-(52+34)*UIK+BY,w:68*UIK,h:68*UIK};}
+/* LAND potion rect: bottom-centre-left, 16px clear of the joystick zone (x<0.42W),
+   84 design px tall (>=44 screen px even at scale .52), above the portal hint band
+   (H-84..H-44), and clear of the whole skill arc (leftmost arc button edge W-307). */
+function potRectLand(){return {x:Math.round(W*0.42)+16,y:H-190,w:150,h:84};}
+function potRectNow(){return LAND?potRectLand():(!COARSE?potRect():null);}
+function potAt(p){if(!G)return false;var r=potRectNow();if(!r)return false;return hitBtn(r.x,r.y,r.w,r.h,p);}
+function drawPotionBtn(){
+  if(!G||STATE!=="play")return;
+  var r=potRectNow();if(!r)return; /* portrait phone: no button (Q + desktop + LAND only) */
+  var n=G.potCharge|0,dis=n<=0,cd=G.potCd>0;
+  if(LAND){
+    mBtn(r.x,r.y,r.w,r.h,"POTION "+n,{fill:(dis||cd)?"rgba(60,40,90,.5)":"#1f5a3a",stroke:dis?"#4a3a5f":"#7aff9a",col:dis?"#8b7bb8":"#eafff0",size:15});
+    if(cd){ctx.textAlign="center";ctx.fillStyle="#fff";ctx.font=UF(11,true);ctx.fillText(Math.ceil(G.potCd)+"s",r.x+r.w/2,r.y+r.h+16);}
+  }else{
+    ctx.save();ctx.translate(0,H);ctx.scale(UIK,UIK);ctx.translate(0,-H); /* the ability plate's transform */
+    var rx=24+392+14,ry=H-52-34;
+    mBtn(rx,ry,68,68,"POTION",{fill:(dis||cd)?"rgba(60,40,90,.5)":"#1f5a3a",stroke:dis?"#4a3a5f":"#7aff9a",col:dis?"#8b7bb8":"#eafff0",size:12});
+    ctx.textAlign="center";ctx.fillStyle="#eafff0";ctx.font=UF(11,true);
+    ctx.fillText("x"+n,rx+34,ry+56);
+    ctx.fillStyle="#8b7bb8";ctx.font=UF(9,true);ctx.fillText("Q",rx+34,ry-10);
+    if(cd){ctx.fillStyle="#fff";ctx.font=UF(10,true);ctx.fillText(Math.ceil(G.potCd)+"s",rx+34,ry+68);}
+    ctx.restore();
+  }
 }
 function drawFx(){
   for(var i=0;i<G.fx.length;i++){var f=G.fx[i],k=f.t/f.life;
@@ -1277,6 +1428,7 @@ var BOSS_STYLES=[
 ];
 function spawnBoss(){
   G.bossSpawned=true;SFX.boss();
+  if(perm("revival")>0)G.reviveLeft+=perm("revival"); /* BATCH 2 item 4: Second Advent */
   /* DIFFICULTY FLATTEN (Dec 18): old boss HP was Math.pow(1.55,a-1) — the gate-20 boss
      had ~3.8M HP while a play-through hero fields ~10k DPS: an impassable wall. New:
      1.30x per gate capped at 150x (142,500 HP), which lands exactly where hero power
@@ -1531,29 +1683,124 @@ function killEnemy(e){
     if(Math.random()<0.04*(1+tal("gemfind")))G.gems.push({x:e.x+rand(-40,40),y:e.y+rand(-40,40),v:1}); /* skin gems: was 35% (Dec 12), originally 3 guaranteed */
     dropLoot(e.x+rand(-30,30),e.y+rand(-30,30),2);
     dropLoot(e.x+rand(-30,30),e.y+rand(-30,30),1);
-    if(Math.random()<0.15)dropGem(e.x+rand(-30,30),e.y+rand(-30,30)); /* was guaranteed */
+    if(Math.random()<0.15*(1+perm("luckGem")*0.04))dropGem(e.x+rand(-30,30),e.y+rand(-30,30)); /* BATCH 2 item 4: Gem Luck */
     // INFINITE DESCENT: sealing a gate advances the act, tells the story, and deepens the Rift.
-    SAVE.gatesSealed=(SAVE.gatesSealed||0)+1;
-    G.act++;G.bossSpawned=false;
+    /* BATCH 2 (item 1): no more instant teleport. The run pauses and a portal rises
+       at the kill site; walking into it opens PREP (see beginDescent). */
+    G.bossDefeated=true;G.bossSpawned=false;
     G.killTarget=G.kills+60+G.act*12;
-    G.storyIdx=G.act-1;
-    rollLayout();rollHazards();rollModifiers();
-    G.hero.x=1200;G.hero.y=900;G.cam.x=1200-W/2;G.cam.y=900-H/2;
-    SAVE.chron=Math.max(SAVE.chron||0,G.act);saveWrite();
-    saveCheckpoint();
-    questBossSeal();
+    G.portal={x:clamp(e.x,120,2340),y:clamp(e.y,120,1720),t:0};
+    G.storyIdx=G.act;
     G.eBullets.length=0;G.ships=[];
-    G.banner=levelTheme().name.toUpperCase();G.bannerT=3;
-    STATE="story";SFX.level();
+    SAVE.gatesSealed=(SAVE.gatesSealed||0)+1;saveWrite();
+    questBossSeal();
+    saveCheckpoint();
+    G.banner="GATE "+G.act+" SEALED — STEP THROUGH THE PORTAL";G.bannerT=3;
+    SFX.level();
   }else{
     if(Math.random()<0.0004*(1+tal("gemfind")))G.gems.push({x:e.x,y:e.y,v:1}); /* skin gems: was 0.4% (Dec 12), originally 6% */
-    var chance=e.type==="brute"?0.05:0.012;
+    var chance=(e.type==="brute"?0.05:0.012)*(1+perm("luckLoot")*0.04); /* BATCH 2 item 4: Loot Luck */
     if(Math.random()<chance)dropLoot(e.x,e.y,e.type==="brute"?1:0);
-    else if(Math.random()<0.0015)dropGem(e.x,e.y); /* was 2% */
+    else if(Math.random()<0.0015*(1+perm("luckGem")*0.04))dropGem(e.x,e.y); /* BATCH 2 item 4: Gem Luck */
   }
+}
+/* ============================================================
+   BATCH 2 — ITEM 1: PORTAL + PREP SCREEN
+   BATCH 2 — ITEM 2: ANGEL DESCENT ARRIVAL
+   Sealing a gate no longer teleports straight into the next one: a portal
+   rises at the kill site, stepping in opens the PREP screen (character,
+   bag, gems, crafting bench), and CONTINUE starts the next gate with the
+   angel descent sequence (hero lowered in a shaft of light, wings spread,
+   ~1.5 s, input locked, spawns held until it ends).
+   ============================================================ */
+var ARRIVE_T=1.5,FEATHERS=26;
+function startArrival(){
+  G.descent={t:0,fed:false}; /* fed = at least one feather thrown this frame */
+  G.spawnedFirst=false;G.spawnAcc=0;
+  G.t=0;
+  G.enemies.length=0;G.eBullets.length=0;if(G.ships)G.ships.length=0;
+}
+function beginDescent(){ /* hero walks into the portal → PREP (the run is banked) */
+  var p=G.portal;if(!p)return;
+  saveCheckpoint(); /* BATCH 2: entering prep saves the run */
+  G.paused=true;
+  G.prepAdvance=true; /* prepContinue advances the gate exactly once */
+  G.portal=null;
+  CHAR.from="prep";CHAR.sel=null;CHAR.gemSel=-1;CHAR.page=0;CHAR.tab="gear";
+  STATE="char";
+}
+function prepContinue(){
+  if(!G)return;
+  if(G.prepAdvance){G.act++;G.prepAdvance=false;}
+  G.startBonus=null;
+  prepareGate(G.act);
+  G.killTarget=G.kills+60+G.act*12; /* BATCH 2: relative to the run's kill count, like the old continuous flow */
+  G.hero.x=1200;G.hero.y=900;
+  G.cam.x=1200-W/2;G.cam.y=900-H/2;
+  G.bossDefeated=false;G.bossSpawned=false;G.portal=null;
+  SAVE.chron=Math.max(SAVE.chron||0,G.act);
+  saveCheckpoint(); /* the saved run now points at the new gate */
+  G.hero.hp=G.hero.maxhp;
+  startArrival();
+  G.banner="GATE "+G.act+" — "+levelTheme().name.toUpperCase();G.bannerT=3;
+  STATE="play";G.paused=false;
+}
+function drawDescent(){
+  var d=G.descent;if(!d)return;
+  var k=Math.min(1,d.t/ARRIVE_T),inv=1-k;
+  var h=G.hero,s=skinById(SAVE.equipped);
+  ctx.save();
+  /* the shaft of light above the landing spot */
+  var hx=h.x,hy=h.y;
+  var sg=ctx.createLinearGradient(0,hy-560,0,hy);
+  sg.addColorStop(0,"rgba(255,255,255,0)");sg.addColorStop(.35,"rgba(246,236,200,"+(.22+ .16*(1-k))+")");sg.addColorStop(1,"rgba(255,250,230,"+(.50-.34*k)+")");
+  ctx.fillStyle=sg;ctx.fillRect(hx-46,hy-560,92,560);
+  /* the hero, held aloft, wings spread, gently lowering */
+  var ty=hy-inv*inv*420;
+  ctx.globalAlpha=Math.min(1,.25+k);
+  ctx.save();ctx.translate(hx,ty);ctx.scale(1.25,1.25);
+  renderAngel(s,Math.sin(k*9)*4,0,G.t);
+  ctx.restore();ctx.globalAlpha=1;
+  /* feathers drifting down around the shaft */
+  var t=G.t,fa=(t*1.4)%1;
+  ctx.fillStyle="rgba(255,252,240,.92)";
+  for(var i=0;i<FEATHERS;i++){
+    var ph=(t*.55+i*.618)%1,fy=hy-140-((hy+180)-(hy-140))*0; /* base position */
+    var yy=hy-560+(hy+160-(hy-560))*ph+Math.sin(ph*9+i)*9;
+    var xx=hx+(i-12)*7+Math.sin(ph*7+i*2.4)*26;
+    ctx.globalAlpha=(1-ph)*.9;
+    ctx.save();ctx.translate(xx,yy);ctx.rotate(Math.sin(ph*5+i)*.5);ctx.fillRect(-5,-1.5,10,3);ctx.restore();
+  }
+  ctx.globalAlpha=1;
+  /* landing ring: grows from the moment of touchdown */
+  if(k>=1){var rk=(t*1.2)%1;
+    ctx.strokeStyle="rgba(255,244,210,"+(1-rk)*.75+")";ctx.lineWidth=2.5;
+    ctx.beginPath();ctx.ellipse(hx,hy+16,60+rk*110,(60+rk*110)*.36,0,0,7);ctx.stroke();
+  }
+  ctx.restore();
+}
+function updateDescent(dt){
+  var d=G.descent;if(!d)return;
+  var was=d.t<ARRIVE_T;
+  d.t+=dt;
+  if(was&&d.t>=ARRIVE_T){
+    /* touchdown: burst of feathers + the ring */
+    burst(G.hero.x,G.hero.y,"#fff8e0",18,140);
+    G.fx.push({k:"ring",x:G.hero.x,y:G.hero.y,r:110,t:0,life:.5,col:"#fff4d6"});
+    G.shake=Math.max(G.shake,3);
+    G.descent.landed=G.t; /* world time of the landing — spawns resume after ARRIVE_T+0.2 */
+    SFX.level();
+  }
+}
+function descentLocks(){
+  var d=G.descent;if(!d)return false;
+  if(d.t<ARRIVE_T)return true; /* the hero is still being lowered */
+  if(d.landed!==undefined&&G.t-(d.landed||0)<0.2)return true; /* brief settling beat before the first foe */
+  return false;
 }
 function tryFire(dt){
   var h=G.hero;if(h.cd>0)return;
+  if(descentLocks())return;
   var target=null,best=1e9;
   /* BOSS PRIORITY AUTO-AIM: autofire prefers the boss anywhere on screen so trash can't bodyblock the kill. */
   for(var i=0;i<G.enemies.length;i++){var d=dist(h,G.enemies[i]);if(G.enemies[i].boss){target=G.enemies[i];best=0;break;}var d2=dist(h,G.enemies[i]);if(d2<best){best=d2;target=G.enemies[i];}}
@@ -1577,6 +1824,7 @@ function tryFire(dt){
 }
 function tryDash(){
   var h=G.hero;if(h.dashCd>0)return;
+  if(descentLocks())return; /* BATCH 2: no dashing while the angel is still landing */
   var dx=0,dy=0;
   if(G.joy.active&&(Math.abs(G.joy.dx)>.1||Math.abs(G.joy.dy)>.1)){dx=G.joy.dx;dy=G.joy.dy;}
   else if(G.holdDash){dx=G.holdDash.x;dy=G.holdDash.y;}
@@ -1593,11 +1841,15 @@ function update(dt){
   var h=G.hero;
   h.cd=Math.max(0,h.cd-dt);h.ifr=Math.max(0,h.ifr-dt);h.hurtT=Math.max(0,h.hurtT-dt);
   h.dashCd=Math.max(0,h.dashCd-dt);
+  if(G.potCd>0)G.potCd=Math.max(0,G.potCd-dt); /* BATCH 2b: potion cooldown (1.5s) ticks with the run clock */
   if(h.regen>0)h.hp=Math.min(h.maxhp,h.hp+h.regen*dt);
 
+  updateDescent(dt); /* BATCH 2: the arrival timer runs even while movement is held */
   /* --- movement (touch joystick primary, WASD secondary) --- */
   var mx=0,my=0;
-  if(G.joy.active){mx=G.joy.dx;my=G.joy.dy;}
+  var _lock=descentLocks(); /* BATCH 2 (item 2): input locked while the angel descends */
+  if(_lock){mx=0;my=0;}
+  else if(G.joy.active){mx=G.joy.dx;my=G.joy.dy;}
   else{var k=G.keys;if(k["a"]||k["arrowleft"])mx-=1;if(k["d"]||k["arrowright"])mx+=1;
        if(k["w"]||k["arrowup"])my-=1;if(k["s"]||k["arrowdown"])my+=1;}
   var ml=Math.sqrt(mx*mx+my*my);
@@ -1622,13 +1874,18 @@ function update(dt){
      interval + dropship fly-in). The accumulator starts half a spawn ahead, so the first
      ship leaves almost immediately and beams its foe down ~1.3s in. Everything after that
      keeps the old ramp, so it is a quicker start, not a flood. */
-  if(!G.spawnedFirst&&G.t>0.35){G.spawnedFirst=true;spawnEnemy();}
-  G.spawnAcc+=dt*(1+G.t/180)*(G.modSpawn||1);
-  var interval=Math.max(.55,2.4-G.t/60);
-  var inbound=G.ships?G.ships.length:0;
-  while(G.spawnAcc>interval){G.spawnAcc-=interval;if(G.enemies.length+inbound<42){spawnEnemy();inbound++;}}
-  if(G.kills>=G.killTarget&&!G.bossSpawned){spawnBoss();}
-  if(G.enemies.length===0&&inbound===0&&G.kills>0&&!G.bossSpawned){spawnEnemy();}
+  /* BATCH 2 (item 2): during the angel descent the spawner is fully held; after the
+     landing the first foe must arrive within ~1.5 s, exactly like the Dec 18 pact. */
+  var inArrival=descentLocks();
+  if(!inArrival){
+    if(!G.spawnedFirst&&G.t>0.35){G.spawnedFirst=true;spawnEnemy();}
+    G.spawnAcc+=dt*(1+G.t/180)*(G.modSpawn||1);
+    var interval=Math.max(.55,2.4-G.t/60);
+    var inbound=G.ships?G.ships.length:0;
+    while(G.spawnAcc>interval){G.spawnAcc-=interval;if(G.enemies.length+inbound<42){spawnEnemy();inbound++;}}
+    if(G.kills>=G.killTarget&&!G.bossSpawned&&!G.bossDefeated){spawnBoss();}
+    if(G.enemies.length===0&&inbound===0&&G.kills>0&&!G.bossSpawned&&!G.bossDefeated){spawnEnemy();}
+  }
   updateShips(dt);
   /* --- hazards: telegraph, arm, damage, cool-down; staggered per spot --- */
   if(G.hazards)for(var hzi=0;hzi<G.hazards.length;hzi++){var hz=G.hazards[hzi];hz.t+=dt;
@@ -2606,6 +2863,30 @@ function drawWorldEdge(th,rcam){
   v.addColorStop(0,"rgba(0,0,0,0)");v.addColorStop(1,th.bright?"rgba(40,30,10,.7)":"rgba(0,0,0,.55)");
   ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
 }
+/* ---------- BATCH 2: the descent portal after a sealed gate ---------- */
+function drawPortal(p){
+  p.t+=1/60;
+  var pulse=1+Math.sin(p.t*3)*.06;
+  /* ground halo */
+  glow(p.x,p.y,120,"#5ad2ff",.5);
+  /* tall shaft: soft cylinder of light */
+  var sg=ctx.createLinearGradient(p.x,p.y-320,p.x,p.y+20);
+  sg.addColorStop(0,"rgba(90,210,255,0)");sg.addColorStop(.5,"rgba(90,210,255,"+(.20+.10*Math.sin(p.t*2))+")");sg.addColorStop(1,"rgba(200,240,255,.42)");
+  ctx.fillStyle=sg;ctx.fillRect(p.x-26*pulse,p.y-320,52*pulse,340);
+  /* ring platform at the base */
+  ctx.strokeStyle="rgba(190,235,255,.9)";ctx.lineWidth=3;
+  ctx.beginPath();ctx.ellipse(p.x,p.y+8,44*pulse,15*pulse,0,0,7);ctx.stroke();
+  ctx.strokeStyle="rgba(255,255,255,.5)";ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.ellipse(p.x,p.y+8,32*pulse,11*pulse,0,0,7);ctx.stroke();
+  /* slow-turning glyphs on the ring */
+  for(var i=0;i<8;i++){var ga=p.t*.8+i*Math.PI/4;
+    ctx.fillStyle="rgba(200,240,255,"+(.5+.4*Math.sin(p.t*3+i))+")";
+    ctx.beginPath();ctx.arc(p.x+Math.cos(ga)*38*pulse,p.y+8+Math.sin(ga)*13*pulse,2.2,0,7);ctx.fill();}
+  /* hint label */
+  ctx.textAlign="center";ctx.font="bold 12px Nunito, 'Trebuchet MS', sans-serif";
+  ctx.fillStyle="#bfe8ff";
+  ctx.fillText("PREP AHEAD — step through",p.x,p.y-332);
+}
 function drawHero(){
   var h=G.hero,s=skinById(SAVE.equipped);
   {var hb=ctx.createRadialGradient(h.x,h.y-4,10,h.x,h.y-4,54);hb.addColorStop(0,"rgba(6,2,14,.50)");hb.addColorStop(1,"rgba(6,2,14,0)");ctx.fillStyle=hb;ctx.beginPath();ctx.arc(h.x,h.y-4,54,0,7);ctx.fill();}
@@ -3397,7 +3678,9 @@ function drawWorld(){
   var es=G.enemies.slice().sort(function(a,b){return a.y-b.y;});
   for(var k=0;k<es.length;k++)drawEnemy(es[k]);
   for(var tr=0;tr<G.trail.length;tr++){var tp=G.trail[tr];ctx.globalAlpha=Math.max(0,.35-tp.t*1.4);ctx.fillStyle="#a78bfa";ctx.beginPath();ctx.arc(tp.x,tp.y,16,0,7);ctx.fill();}ctx.globalAlpha=1;
-  drawHero();
+  if(G.portal)drawPortal(G.portal);
+  if(G.descent&&G.descent.t<ARRIVE_T)drawDescent(); /* BATCH 2: the descending angel replaces the standing one until touchdown */
+  else drawHero();
   drawFx();
   drawShips();
   for(var b=0;b<G.bullets.length;b++){var bl=G.bullets[b];
@@ -3432,6 +3715,13 @@ function drawWorld(){
     ctx.fillStyle=lg;ctx.fillRect(0,0,W,H);}
   bleedOff(_bl);
   drawLootArrows(); /* edge arrows stay inside the safe area */
+  if(G.portal&&STATE==="play"&&!G.paused){ /* BATCH 2: on-screen hint, inside the safe area */
+    ctx.textAlign="center";ctx.font=UF(12,true);
+    ctx.fillStyle="rgba(6,3,13,.72)";ctx.fillRect(W/2-190,H-84,380,40);
+    ctx.strokeStyle="rgba(90,210,255,.7)";ctx.lineWidth=1.5;ctx.strokeRect(W/2-190,H-84,380,40);
+    ctx.fillStyle="#bfe8ff";fitFont("The gate is sealed. Walk into the portal to PREP.",12,true,360);
+    ctx.fillText("The gate is sealed. Walk into the portal to PREP.",W/2,H-58);
+  }
 }
 /* HUD PANEL: soft translucent rounded plate so HUD text never fights the live
    game field behind it (readability pass Nov 29). */
@@ -3552,6 +3842,7 @@ function drawHUD(){
   var abY=H-52;
   if(LAND){ /* LANDSCAPE: the Diablo-style arc replaces the bottom bar + floating dash */
     drawLandArc(h,0.9*h.ms*(1-tal("dashcd")));
+    drawPotionBtn(); /* BATCH 2b: potion sits left of the arc, clear of every button */
   }else{
   /* phone: 3 ability slots (thumb dash floats right instead, no duplicate);
      desktop: 4 slots incl. DASH (no floating button) */
@@ -3574,6 +3865,7 @@ function drawHUD(){
     ctx.fillText(isDash?"SHIFT":(COARSE?ab.name:["Q","E","R"][ai]+" \u00b7 "+ab.name),ax,abY-42);
   }
   ctx.restore();
+  drawPotionBtn(); /* BATCH 2b: potion beside the ability plate (PC + portrait), inside its transform */
   }
   // pause btn — LAND: 48px icons top-right; PC/portrait: unchanged bottom-right
   if(LAND){
@@ -3814,7 +4106,8 @@ function lobbyBoxes(){ /* LANDSCAPE lobby layout (Dec 3): single source of truth
       {x:bx-halfW,y:490,w:colW,h:88,act:"char",label:"CHARACTER"},
       {x:bx-halfW+colW+gap,y:490,w:colW,h:88,act:"chronicle",label:"CHRONICLE"}
     ],
-    skill:{x:bx-halfW,y:598,w:colW,h:88},abil:{x:bx-halfW+colW+gap,y:598,w:colW,h:88},
+    /* BATCH 2: the 598 row is three buttons now — SKILLS, ABILITIES, CRAFT BENCH */
+    skill:{x:bx-halfW,y:598,w:185,h:88},abil:{x:bx-halfW+197,y:598,w:185,h:88},craft:{x:bx-halfW+394,y:598,w:186,h:88},
     hero:{x:Math.round((bx-halfW)/2),y:430},
     stats:{x:40,y:40,w:Math.max(300,Math.min(520,bx-halfW-80)),h:140}
   };
@@ -3863,6 +4156,7 @@ function drawLobbyLand(){
   celestialBtn(B.primary.x,B.primary.y,B.primary.w,B.primary.h,LSEL===0?"CONTINUE THE DESCENT":"ENTER THE RIFT",true);
   for(var i=0;i<B.subs.length;i++){var sb=B.subs[i];var lab=sb.act==="char"?("CHARACTER ("+SAVE.inv.length+")"):sb.label;celestialBtn(sb.x,sb.y,sb.w,sb.h,lab,false);}
   celestialBtn(B.skill.x,B.skill.y,B.skill.w,B.skill.h,"SKILL TREE",false);celestialBtn(B.abil.x,B.abil.y,B.abil.w,B.abil.h,"ABILITIES",false);
+  celestialBtn(B.craft.x,B.craft.y,B.craft.w,B.craft.h,"CRAFT BENCH",false);
   ctx.textAlign="center";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle="#8b7bb8";
   ctx.fillStyle="#b8a8d8";ctx.font=UF(10.5,false);
   ctx.fillText("Seal gate after gate \u2014 each Warden wakes stronger.",B.bx,H-12);
@@ -3924,9 +4218,10 @@ function drawLobby(){
   celestialBtn(W/2-170,706,165,54,"CHARACTER ("+SAVE.inv.length+")");celestialBtn(W/2+5,706,165,54,"CHRONICLE");
   celestialBtn(W/2-170,770,165,54,"SKILL TREE");celestialBtn(W/2+5,770,165,54,"ABILITIES");
   ctx.textAlign="center";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle="#8b7bb8";
-  textPlate(60,836,W-120,48);ctx.fillStyle="#b8a8d8";
-  ctx.fillText("The Rift has no bottom. Seal gate after gate — each Warden",W/2,854);
-  ctx.fillText("wakes stronger. How deep can you descend?",W/2,872);
+  ctx.fillStyle="#b8a8d8";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";
+  ctx.fillText("The Rift has no bottom. Seal gate after gate — each Warden wakes stronger.",W/2,826);
+  /* BATCH 2: the craft bench is on the lobby now */
+  bigBtn(W/2-170,842,340,50,"⚒ CRAFT BENCH  (B)");
 }
 /* ---------- Skill tree screen ---------- */
 function talRows(){var r=[];for(var i=0;i<TALENTS.length;i++)if(TALENTS[i].tab===TAL_TAB)r.push(TALENTS[i]);return r;}
@@ -4197,6 +4492,17 @@ function drawEnd(won){
 }
 function drawStory(){
   if(LAND){drawStoryLand();return;}
+  if(G&&G.bossDefeated){ /* BATCH 2: the story screen after a sealed gate now forwards to PREP */
+    ctx.fillStyle="#06030d";fillScreen();
+    ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font="bold 34px Nunito, 'Trebuchet MS', sans-serif";
+    ctx.fillText("GATE "+G.act+" SEALED",W/2,180);
+    ctx.fillStyle="#e8dff5";ctx.font="20px Nunito, 'Trebuchet MS', sans-serif";
+    ctx.fillText("The portal humms behind the fallen Warden.",W/2,240);
+    ctx.fillStyle="#b8a8d8";ctx.font="16px Nunito, 'Trebuchet MS', sans-serif";
+    ctx.fillText("Prepare before the next gate: character, bag, gems, crafting bench.",W/2,272);
+    bigBtn(W/2-170,my(H-160),340,MBTN_H(62),"→ OPEN PREP",true);
+    return;
+  }
   drawBackground();
   var b=storyBeat(G?G.storyIdx||0:0);
   textPlate(50,130,W-100,190+b.text.length*30);
@@ -4244,7 +4550,11 @@ var CHAR_SLOT_POS={helm:{x:70,y:150},amulet:{x:70,y:240},ring:{x:70,y:330},weapo
 var CHAR_SB=80; /* slot box size */
 var CHAR_BAG_Y=586,CHAR_BAG_COLS=4,CHAR_BAG_CELL=68,CHAR_BAG_W=150,CHAR_BAG_PITCH=160;
 function openChar(from){CHAR.from=from||"lobby";CHAR.sel=null;CHAR.gemSel=-1;if(G)G.paused=true;STATE="char";}
-function closeChar(){STATE=G?"play":"lobby";if(G)G.paused=false;}
+function closeChar(){
+  /* BATCH 2 (item 1): leaving the PREP screen = CONTINUE into the next gate */
+  if(CHAR.from==="prep"&&G){prepContinue();return;}
+  STATE=G?"play":"lobby";if(G)G.paused=false;
+}
 function heroStatSheet(){
   var g=gearTotals(),h=G?G.hero:null;
   var base=h?h.base:{dmg:14,rate:2.6,crit:.05,maxhp:100,armor:0,regen:0,speed:235,magnet:70};
@@ -4302,6 +4612,211 @@ function screenTitle(txt,sub){
   if(sub){ctx.fillStyle="#9d8fc4";ctx.font=UF(11,false);ctx.fillText(sub,W/2,8+TH()*0.62+Math.round(16/scale));}
 }
 
+/* ============================================================
+   BATCH 2 — ITEM 3 UI: THE CRAFT BENCH SCREEN (STATE "craft")
+   Reachable from PREP and the LOBBY. Desktop and LAND paths.
+   ============================================================ */
+var CRAFT={sel:-1,gemSel:-1,tab:"gear",page:0,toast:null,from:"lobby"};
+function openCraft(from){CRAFT.from=from||"lobby";CRAFT.sel=-1;CRAFT.gemSel=-1;CRAFT.page=0;CRAFT.toast=null;STATE="craft";}
+function closeCraft(){var f=CRAFT.from;CRAFT.from="lobby";STATE=(f==="prep")?"char":(G?"play":"lobby");}
+function craftBagList(){
+  var o=[];
+  for(var i=0;i<SAVE.inv.length&&i<INV_MAX;i++){
+    var it=SAVE.inv[i];
+    if((it.slot==="gem")===(CRAFT.tab==="gems"))o.push(i);
+  }
+  return o;
+}
+function craftLay(){
+  var th=LAND?TH():64,top=LAND?th+26:150;
+  return {top:top,rows:LAND?3:5,cols:LAND?2:1,page:CRAFT.page};
+}
+function drawCraft(){
+  drawBackground();
+  var L=craftLay(),th=LAND?TH():64;
+  if(LAND){
+    screenTitle("CRAFT BENCH","Shards \u2663 "+(SAVE.shards||0)+"  \u00b7  Forge, reroll, salvage, fuse");
+    if(CRAFT.from==="prep")mBtn(W-16-240,8,240,th,"\u2190 BACK TO PREP",{fill:"#3a2a63",size:13});
+    else drawBack("\u2190 BACK");
+  }else{
+    ctx.textAlign="center";ctx.fillStyle="#e8dff5";ctx.font="bold 34px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("CRAFT BENCH",W/2,70);
+    ctx.fillStyle="#9fe8ff";ctx.font="bold 16px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("\u2663 "+(SAVE.shards||0)+" SHARDS  \u00b7  \u25c9 "+fmt(SAVE.gold)+" gold",W/2,100);
+    /* BATCH 2b FIX (item 4): the back button was parked at W-292, right of centre; it now
+       sits centred under the item column. The tap handler below uses the same rect. */
+    if(CRAFT.from==="prep")bigBtn(W/2-60,H-84,120,44,"\u2190 PREP");
+    else bigBtn(W/2-60,H-84,120,44,"\u2190 BACK");
+  }
+  /* tabs — BATCH 2b: PERMANENTS joins GEAR and GEMS as the third bench tab */
+  var gemN=0,gemSlots=0;for(var q0=0;q0<SAVE.inv.length;q0++)if(SAVE.inv[q0].slot==="gem"){gemN+=(SAVE.inv[q0].n||1);gemSlots++;}
+  var tabs=[["gear","GEAR ("+(SAVE.inv.length-gemSlots)+")"],["gems","GEMS ("+gemN+")"],["perms","PERMANENTS"]];
+  var tabW=LAND?200:150,tabY=LAND?(th+26):118;
+  for(var t=0;t<tabs.length;t++){
+    var on=CRAFT.tab===tabs[t][0],tx=LAND?(16+t*(tabW+12)):(W/2-310+t*160);
+    if(LAND)mBtn(tx,tabY,tabW,th-4,tabs[t][1],{fill:on?"#6d28d9":"rgba(10,6,20,.9)",stroke:on?"#ffd700":"rgba(139,92,246,.6)",on:on,size:13});
+    else{ctx.fillStyle=on?"#6d28d9":"rgba(10,6,20,.9)";ctx.fillRect(tx,tabY,tabW,30);ctx.strokeStyle=on?"#ffd700":"rgba(139,92,246,.6)";ctx.lineWidth=2;ctx.strokeRect(tx,tabY,tabW,30);
+      ctx.fillStyle=on?"#fff":"#b8a8d8";ctx.font="bold 13px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.fillText(tabs[t][1],tx+tabW/2,tabY+20);}
+  }
+  if(CRAFT.tab==="perms"){ /* BATCH 2b: the permanents tab draws its own list + pager and stops */
+    drawCraftPerms();
+    var Lp=craftPermLay(),pages2=Math.max(1,Math.ceil(PERMS.length/Lp.per));
+    if(pages2>1){ctx.textAlign="center";ctx.fillStyle="#d8ccf0";ctx.font=UF(12,true);
+      ctx.fillText((CRAFT.page+1)+" / "+pages2,W/2,H-(LAND?(th+10):70));}
+    if(CRAFT.toast&&CRAFT.toast.t>0){CRAFT.toast.t-=1/60;ctx.globalAlpha=Math.min(1,CRAFT.toast.t);
+      ctx.fillStyle="rgba(6,3,13,.8)";ctx.fillRect(W/2-240,H-(LAND?(2*th+30):130),480,44);
+      ctx.fillStyle="#9fe8ff";ctx.font=UF(13,true);ctx.textAlign="center";fitFont(CRAFT.toast.txt,13,true,460);
+      ctx.fillText(CRAFT.toast.txt,W/2,H-(LAND?(2*th+2):102));ctx.globalAlpha=1;}
+    return;
+  }
+  /* list */
+  var cy=LAND?(tabY+th+8):(tabY+44),rh=LAND?Math.max(70,Math.floor((H-cy-14-(th+4))/3)):66;
+  var per=LAND?Math.max(1,Math.floor((H-(th+18)-cy+8)/(rh+8))):8; /* BATCH 2: rows that actually fit — draw and tap share this */
+  var list=craftBagList(),page=CRAFT.page,pages=Math.max(1,Math.ceil(list.length/per));
+  if(page>=pages)page=CRAFT.page=pages-1;if(page<0)page=CRAFT.page=0;
+  for(var n=0;n<per;n++){
+    var li=page*per+n;if(li>=list.length)break;
+    var i=list[li],it=SAVE.inv[i],y=cy+n*(rh+8);
+    var bw=W-32,cx=16,ax=16+bw-424; /* BATCH 2b FIX (item 4): +14px inner padding so SCRAP never touches the card border */
+    rrect(cx,y,bw,rh,12);ctx.fillStyle=CRAFT.sel===i?"rgba(122,255,154,.12)":"rgba(10,6,20,.92)";ctx.fill();
+    ctx.strokeStyle=CRAFT.sel===i?"#7aff9a":it.col;ctx.lineWidth=CRAFT.sel===i?3:1.5;rrect(cx,y,bw,rh,12);ctx.stroke();
+    if(it.slot==="gem"){ctx.fillStyle=it.col;ctx.save();ctx.translate(cx+30,y+rh/2);ctx.rotate(Math.PI/4);ctx.fillRect(-12,-12,24,24);ctx.restore();}
+    else drawLootIcon(cx+30,y+rh/2,it,1.5);
+    ctx.textAlign="left";ctx.fillStyle=it.col;fitFont(it.name,13,true,ax-cx-70);ctx.fillText(it.name,cx+58,y+24);
+    var sub=it.slot==="gem"?lootSummary(it).split(" (")[0]:TIERS[it.tierIdx||0].name+" \u00b7 "+SLOT_LABEL[it.slot];
+    ctx.fillStyle="#b8a8d8";fitFont(sub,11,false,ax-cx-70);ctx.fillText(sub,cx+58,y+rh-12);
+    if(it.slot==="gem"&&(it.n||1)>1){ctx.textAlign="right";ctx.fillStyle="#fff";ctx.font=UF(11,true);ctx.fillText("x"+it.n,ax-12,y+24);ctx.textAlign="left";}
+    /* action buttons to the right — BATCH 2b: the whole group moved 14px left so SCRAP
+       keeps inner padding from the card border (was 2px) */
+    var ax=cx+bw-424,ah=LAND?th-4:36;
+    if(CRAFT.tab==="gems"){
+      var can=(it.grade||0)<2&&(function(){var h2=0;for(var z=0;z<SAVE.inv.length;z++){var s4=SAVE.inv[z];if(s4.slot==="gem"&&s4.gem===it.gem&&(s4.grade||0)===(it.grade||0))h2+=(s4.n||1);}return h2>=3;})()&&SAVE.shards>=fuseCost();
+      mBtn(ax,y+(rh-ah)/2,180,ah,"FUSE 3 \u2192 "+((it.grade||0)<2?GEM_GRADE[(it.grade||0)+1]:"MAX"),{fill:can?"#6d28d9":"rgba(60,40,90,.5)",stroke:can?"#ffd700":"#4a3a5f",col:can?"#fff":"#8b7bb8",size:12});
+      mBtn(ax+192,y+(rh-ah)/2,180,ah,"SALVAGE "+salvageYield(it)+" \u2663",{fill:"rgba(90,190,255,.14)",stroke:"#5ad2ff",col:"#9fe8ff",size:12});
+    }else{
+      var tc=tierUpCost(it),mx2=(it.tierIdx||0)>=3;
+      mBtn(ax,y+(rh-ah)/2,180,ah,mx2?"MAX TIER":"UPGRADE "+tc.shards+"\u2663+"+fmt(tc.gold)+"g",{fill:mx2?"rgba(255,215,0,.15)":(SAVE.shards>=tc.shards&&SAVE.gold>=tc.gold?"#6d28d9":"rgba(60,40,90,.5)"),stroke:mx2?"#ffd700":"#a78bfa",col:mx2?"#ffd700":"#fff",size:11});
+      var rc=10+(it.tierIdx||0)*10;
+      mBtn(ax+192,y+(rh-ah)/2,120,ah,"REROLL "+rc+"\u2663",{fill:SAVE.shards>=rc?"#6d28d9":"rgba(60,40,90,.5)",stroke:"#a78bfa",col:"#fff",size:11});
+      mBtn(ax+324,y+(rh-ah)/2,84,ah,"SCRAP",{fill:"rgba(90,190,255,.14)",stroke:"#5ad2ff",col:"#9fe8ff",size:12});
+    }
+  }
+  /* pager */
+  if(pages>1){
+    ctx.textAlign="center";ctx.fillStyle="#d8ccf0";ctx.font=UF(12,true);
+    ctx.fillText((page+1)+" / "+pages,W/2,H-(LAND?(th+10):70));
+  }
+  if(CRAFT.toast&&CRAFT.toast.t>0){CRAFT.toast.t-=1/60;ctx.globalAlpha=Math.min(1,CRAFT.toast.t);
+    ctx.fillStyle="rgba(6,3,13,.8)";ctx.fillRect(W/2-240,H-(LAND?(2*th+30):130),480,44);
+    ctx.fillStyle="#9fe8ff";ctx.font=UF(13,true);ctx.textAlign="center";fitFont(CRAFT.toast.txt,13,true,460);
+    ctx.fillText(CRAFT.toast.txt,W/2,H-(LAND?(2*th+2):102));ctx.globalAlpha=1;}
+  if(!list.length){ctx.textAlign="left";ctx.fillStyle="#8b7bb8";ctx.font=UF(12,false);
+    wrapText(CRAFT.tab==="gems"?"No gems to fuse yet.":"Nothing in the bag to work on. Salvage, upgrade and reroll need gear.",cx||16,cy+40,W-60,26);}
+}
+function craftTap(p){
+  var th=LAND?TH():64,tabY=LAND?(th+26):118;
+  var cy=LAND?(tabY+th+8):(tabY+44),rh=LAND?Math.max(70,Math.floor((H-cy-14-(th+4))/3)):66;
+  var per=LAND?Math.max(1,Math.floor((H-(th+18)-cy+8)/(rh+8))):8;
+  /* back buttons */
+  if(LAND){
+    if(CRAFT.from==="prep"){if(hitBtn(W-16-240,8,240,th,p)){closeCraft();return;}}
+    else if(backHit(p)){closeCraft();return;}
+  }else{
+    if(hitBtn(W/2-60,H-84,120,44,p)){closeCraft();return;} /* matches the drawn PREP/BACK button (BATCH 2b: now centred) */
+  }
+  /* tabs — BATCH 2b: three tabs now; switching resets the page */
+  var tabW=LAND?200:150;
+  for(var t=0;t<3;t++){var tx=LAND?(16+t*(tabW+12)):(W/2-310+t*160);
+    if(hitBtn(tx,tabY,tabW,LAND?(th-4):30,p)){CRAFT.tab=["gear","gems","perms"][t];CRAFT.page=0;return;}}
+  if(CRAFT.tab==="perms"){craftPermTap(p);return;} /* BATCH 2b: only BUY is tappable here */
+  var list=craftBagList();
+  for(var n=0;n<per;n++){
+    var li=CRAFT.page*per+n;if(li>=list.length)break;
+    var i=list[li],it=SAVE.inv[i],y=cy+n*(rh+8);
+    var bw=W-32,ax=16+bw-424,ah=LAND?th-4:36; /* BATCH 2b: matches the draw-side padding shift */
+    if(hitBtn(16,y,ax-16-8,rh,p)){CRAFT.sel=(CRAFT.sel===i?-1:i);return;} /* row select: info area only, never over the buttons */
+    if(CRAFT.tab==="gems"){
+      if(hitBtn(ax,y+(rh-ah)/2,180,ah,p)){craftFuse(it.gem,it.grade||0);return;}
+      if(hitBtn(ax+192,y+(rh-ah)/2,180,ah,p)){craftSalvage(i);return;}
+    }else{
+      if(hitBtn(ax,y+(rh-ah)/2,180,ah,p)){craftUpgrade(i);return;}
+      if(hitBtn(ax+192,y+(rh-ah)/2,120,ah,p)){craftReroll(i);return;}
+      if(hitBtn(ax+324,y+(rh-ah)/2,84,ah,p)){craftSalvage(i);return;}
+    }
+  }
+}
+/* ---------- PERMANENTS (BATCH 2 item 4): 8 upgrade tracks bought with gold ---------- */
+var PERMS=[
+  {id:"bags",   name:"Deep Pockets",   desc:"+4 bag slots per rank",   max:6,cost:250,   apply:function(){}},
+  {id:"purse",  name:"Starter Purse",   desc:"Start each run with +100 gold",max:5,cost:200, apply:function(){}},
+  {id:"luckLoot",name:"Loot Luck",     desc:"+4% gear drop chance per rank",max:6,cost:400, apply:function(){}},
+  {id:"luckGem",name:"Gem Luck",       desc:"+4% gem drop chance per rank",  max:6,cost:500, apply:function(){}},
+  {id:"shard",  name:"Shard Attunement",desc:"+15% shard gain per rank",     max:5,cost:350, apply:function(){}},
+  {id:"potions",name:"Potion Charges",  desc:"+1 heal potion charge per run",max:3,cost:600, apply:function(){}},
+  {id:"magnet", name:"Ember Magnet",    desc:"+15 pickup range per rank",   max:5,cost:300, apply:function(){}},
+  {id:"revival",name:"Second Advent",   desc:"Revive once per run",        max:1,cost:2500, apply:function(){}}
+];
+function permById(id){for(var i=0;i<PERMS.length;i++)if(PERMS[i].id===id)return PERMS[i];return null;}
+function perm(id){var p=permById(id);return p?Math.min(p.max,(SAVE.perm&&SAVE.perm[id])|0):0;}
+function permCost(p){var r=perm(p.id);return p.cost*(r+1);}
+function permBuy(p){
+  if(perm(p.id)>=p.max||SAVE.gold<permCost(p)){SFX.deny();return false;}
+  SAVE.gold-=permCost(p);SAVE.perm[p.id]=perm(p.id)+1;saveWrite();SFX.buy();
+  if(p.id==="bags")INV_MAX=32+4*perm("bags");
+  if(p.id==="magnet"&&G){recomputeHero();}
+  return true;
+}
+function bagsNow(){return 32+4*perm("bags");}
+/* ---------- BATCH 2b — ITEM 2: PERMANENT UPGRADES tab on the CRAFT BENCH ----------
+   Third tab beside GEAR and GEMS. One geometry source (craftPermLay/craftPermRows) feeds
+   BOTH the draw and the tap code. 8 tracks, one row each: name, one-line effect,
+   rank n/max, gold cost of the next rank, and a BUY button greyed when unaffordable
+   or maxed. LAND rows page 2-at-a-time (the 44-real-px tap floor leaves room for
+   only two per screen); desktop shows all 8 in one column. */
+function craftPermLay(){
+  var th=LAND?TH():64,tabY=LAND?(th+26):118;
+  var cy=LAND?(tabY+th+8):(tabY+44);
+  var rh=LAND?Math.max(70,Math.floor((H-cy-14-(th+4))/3)):66;
+  var per=LAND?Math.max(1,Math.floor((H-(th+18)-cy+8)/(rh+8))):8;
+  var want=Math.max(84,Math.ceil(44/Math.max(.3,scale))); /* >=44 real px however small the phone */
+  var bh=LAND?Math.min(rh-10,want):44;
+  return {cy:cy,rh:rh,per:per,bh:bh,bw:W-32,ax:16+(W-32)-190};
+}
+function craftPermRows(){
+  var L=craftPermLay(),pages=Math.max(1,Math.ceil(PERMS.length/L.per)),o=[];
+  if(CRAFT.page>=pages)CRAFT.page=pages-1;if(CRAFT.page<0)CRAFT.page=0;
+  for(var n=0;n<L.per;n++){
+    var li=CRAFT.page*L.per+n;if(li>=PERMS.length)break;
+    var p=PERMS[li],y=L.cy+n*(L.rh+8),r=perm(p.id);
+    var mx=r>=p.max,cost=permCost(p);
+    o.push({p:p,y:y,rh:L.rh,r:r,mx:mx,cost:cost,afford:!mx&&SAVE.gold>=cost,
+            btn:{x:L.ax,y:y+(L.rh-L.bh)/2,w:170,h:L.bh}});
+  }
+  return o;
+}
+function drawCraftPerms(){
+  var rows=craftPermRows();
+  for(var i=0;i<rows.length;i++){
+    var rw=rows[i],y=rw.y,bw=W-32;
+    rrect(16,y,bw,rw.rh,12);ctx.fillStyle=CRAFT.sel===i?"rgba(122,255,154,.12)":"rgba(10,6,20,.92)";ctx.fill();
+    ctx.strokeStyle=rw.mx?"#ffd700":(rw.afford?"#a78bfa":"rgba(139,92,246,.55)");ctx.lineWidth=1.5;rrect(16,y,bw,rw.rh,12);ctx.stroke();
+    ctx.textAlign="left";ctx.fillStyle="#e8dff5";fitFont(rw.p.name,13,true,rw.btn.x-120-40);ctx.fillText(rw.p.name,40,y+rw.rh/2-10);
+    ctx.fillStyle="#b8a8d8";fitFont(rw.p.desc,10.5,false,rw.btn.x-120-40);ctx.fillText(rw.p.desc,40,y+rw.rh/2+16);
+    ctx.textAlign="right";ctx.fillStyle="#9fe8ff";ctx.font=UF(11,true);
+    ctx.fillText("RANK "+rw.r+"/"+rw.p.max,rw.btn.x-20,y+rw.rh/2-10);
+    ctx.fillStyle=rw.mx?"#ffd700":"#ffd700";ctx.font=UF(10.5,false);
+    ctx.fillText(rw.mx?"MAXED":fmt(rw.cost)+" gold",rw.btn.x-20,y+rw.rh/2+16);
+    mBtn(rw.btn.x,rw.btn.y,rw.btn.w,rw.btn.h,rw.mx?"MAXED":"BUY",{fill:rw.mx||!rw.afford?"rgba(60,40,90,.5)":"#6d28d9",stroke:rw.mx?"#ffd700":(rw.afford?"#a78bfa":"#4a3a5f"),col:rw.mx?"#ffd700":(rw.afford?"#fff":"#8b7bb8"),size:LAND?13:12});
+  }
+}
+function craftPermTap(p){
+  var rows=craftPermRows();
+  for(var i=0;i<rows.length;i++){var rw=rows[i];
+    if(hitBtn(rw.btn.x,rw.btn.y,rw.btn.w,rw.btn.h,p)){
+      if(permBuy(rw.p))CRAFT.toast={txt:rw.p.name+" \u2192 rank "+perm(rw.p.id)+"/"+rw.p.max,t:1.4};
+      else CRAFT.toast={txt:rw.mx?rw.p.name+" is maxed":"Need "+fmt(rw.cost)+" gold",t:1.4};
+      return true;}
+  }
+  return false; /* not on a BUY button: fall through (row itself is not interactive) */
+}
 /* ---------- CHARACTER / BAG ---------- */
 function charLay(){
   var th=TH(),L={slotS:96,slots:{helm:{x:16,y:th+22},amulet:{x:16,y:th+130},ring:{x:16,y:th+238},weapon:{x:306,y:th+22},chest:{x:306,y:th+130},boots:{x:306,y:th+238}},hero:{x:209,y:th+130}};
@@ -4324,12 +4839,38 @@ function charCard(L,n){
   return {x:x,y:y,w:L.cw,h:L.ch,eq:{x:x+10,y:y+L.ch-L.bh-8,w:bw,h:L.bh},sell:{x:x+34+bw,y:y+L.ch-L.bh-8,w:bw,h:L.bh}};
 }
 function charGearSel(){return CHAR.sel&&SAVE.gear[CHAR.sel]?SAVE.gear[CHAR.sel]:null;}
+/* BATCH 2b (item 1): the PREP title-bar buttons and the BAG counter, as ONE geometry
+   source each — draw, tap and the overlap test all read these, so the counter can never
+   drift onto a button again. */
+function charPrepBtnRects(){return [{x:W-16-230,y:8,w:230,h:TH()},{x:W-16-470,y:8,w:230,h:TH()},{x:16,y:8,w:230,h:TH()}];}
+function charBagCounterRect(txt){
+  ctx.font=UF(12,true);
+  var w=ctx.measureText(txt).width;
+  var th=TH();
+  /* PREP: the counter parks left-aligned 12px right of the BACK button (16..246), in the
+     free middle zone — the centered title starts well right of it on LAND (W>=1100), and
+     CRAFT BENCH / CONTINUE are on the far right. Normal: right-aligned 250 from the edge,
+     clear of the BACK button. box is the real text band (24px), used by draw + tests. */
+  if(CHAR.from==="prep")return {al:"left",tx:258,box:{x:258,y:8+th*0.62-12,w:w,h:24}};
+  return {al:"right",tx:W-16-250,box:{x:W-266-w,y:8+th*0.62-12,w:w,h:24}};
+}
 function drawCharLand(){
   var L=charLay(),s=skinById(SAVE.equipped),th=TH();
   drawBackground();
-  screenTitle("CHARACTER");drawBack("\u2190 BACK");
-  ctx.textAlign="right";ctx.fillStyle="#d8ccf0";ctx.font=UF(12,true);
-  ctx.fillText("BAG "+SAVE.inv.length+"/"+INV_MAX+(CHAR.sel&&!SAVE.gear[CHAR.sel]?"  \u00b7  "+SLOT_LABEL[CHAR.sel]+" slot empty":""),W-16,8+th*0.62);
+  if(CHAR.from==="prep"){ /* BATCH 2: PREP title bar — the next gate and a CRAFT BENCH door */
+    screenTitle("PREP \u2014 GATE "+((G?G.act:1)+1)+" AWAITS","Equip, socket and craft. Continue when ready.");
+    var PB=charPrepBtnRects();
+    mBtn(PB[0].x,PB[0].y,PB[0].w,PB[0].h,"CRAFT BENCH",{fill:"#6d28d9",size:14});
+    mBtn(PB[1].x,PB[1].y,PB[1].w,PB[1].h,"CONTINUE \u25b6",{fill:"#2a6b3f",stroke:"#7aff9a",col:"#eafff0",size:14});
+  }else{screenTitle("CHARACTER");drawBack("\u2190 BACK");}
+  /* BATCH 2b FIX (item 1): the BAG counter used to sit right-aligned at W-16 where the
+     PREP title-bar buttons are drawn (CRAFT BENCH spans W-246..W-16, CONTINUE W-486..W-256),
+     so on LAND it landed on top of CRAFT BENCH. It now draws from charBagCounterRect(),
+     the single geometry source: PREP parks it left-aligned in the hero column, clear of
+     every button; the normal layout keeps it right-aligned but clear of the BACK button. */
+  var bagTxt="BAG "+SAVE.inv.length+"/"+INV_MAX+(CHAR.sel&&!SAVE.gear[CHAR.sel]?"  \u00b7  "+SLOT_LABEL[CHAR.sel]+" slot empty":"");
+  var bcr=charBagCounterRect(bagTxt);
+  ctx.textAlign=bcr.al;ctx.fillStyle="#d8ccf0";ctx.font=UF(12,true);ctx.fillText(bagTxt,bcr.tx,8+th*0.62);
   var g0=ctx.createRadialGradient(L.hero.x,L.hero.y+50,10,L.hero.x,L.hero.y+50,150);g0.addColorStop(0,"rgba(255,215,0,.12)");g0.addColorStop(1,"rgba(255,215,0,0)");
   ctx.fillStyle=g0;ctx.fillRect(100,th+10,220,330);
   drawHeroPreview(L.hero.x,L.hero.y+54,s,1.7);
@@ -4414,6 +4955,11 @@ function drawCharBagLand(L){
 }
 function handleCharTapLand(p){
   var L=charLay();
+  if(CHAR.from==="prep"){
+    var PR=charPrepBtnRects();
+    if(hitBtn(PR[0].x,PR[0].y,PR[0].w,PR[0].h,p)){openCraft("prep");return;} /* BATCH 2: PREP → the bench */
+    if(hitBtn(PR[1].x,PR[1].y,PR[1].w,PR[1].h,p)){closeChar();return;} /* CONTINUE → the next gate */
+  }
   if(backHit(p)){closeChar();return;}
   for(var k in L.slots){var sp=L.slots[k];
     if(hitBtn(sp.x,sp.y,L.slotS,L.slotS,p)){CHAR.sel=(CHAR.sel===k)?null:k;return;}}
@@ -4548,7 +5094,7 @@ function pauseRects(){var th=TH(),bh=Math.max(th,80),gap=14,x=W/2-230,y0=150,nam
 function drawPauseLand(){
   ctx.fillStyle="#06030d";fillScreen();
   ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font="bold "+Math.round(26/scale)+"px Cinzel, Georgia, serif";ctx.fillText("PAUSED",W/2,76);
-  ctx.fillStyle="#b8a8d8";ctx.font=UF(12,false);ctx.fillText("Gate "+G.act+" \u00b7 "+storyBeat(G.act-1).act,W/2,110);
+  ctx.fillStyle="#b8a8d8";ctx.font=UF(12,false);ctx.fillText("Gate "+G.act+" \u00b7 "+(storyBeat(G.act-1)._cat||storyBeat(G.act-1).act),W/2,110);
   var R=pauseRects();
   for(var i=0;i<R.length;i++){var r=R[i];mBtn(r.x,r.y,r.w,r.h,r.label,{fill:i===0?"#6d28d9":(i===3?"#4a1f2a":"#3a2a63"),stroke:i===0?"#ffd700":(i===3?"#ff7a8a":"#a78bfa"),size:15});}
   var last=R[R.length-1];ctx.fillStyle="#c4b8e0";ctx.font=UF(12,false);ctx.textAlign="center";ctx.fillText("Abandoning keeps your gold, gems and gear.",W/2,Math.min(H-14,last.y+last.h+34));
@@ -4561,6 +5107,7 @@ function pauseTapLand(p){var R=pauseRects();
 /* HELP: two columns, wrapped */
 var HELP_SECTIONS=[
  ["GOAL","The Rift is endless. Kill foes to wake each gate's Warden, then slay it to descend to the next gate. Each gate is harder. Die or abandon: gold, gems, gear and skins are kept forever."],
+ ["PORTAL","After each sealed gate a portal rises. Step through to PREP: character, bag, gems and the craft bench. CONTINUE starts the next gate, where you descend as an angel in a shaft of light."],
  ["LOOT","Dead foes drop gear. Walk over it to bag it. A green UPGRADE tag means it beats what you wear. Nothing is worn for you: open CHARACTER and tap EQUIP."],
  ["CHARACTER","Six gear slots: weapon, helm, chest, boots, ring and amulet. Gear has sockets; drop gems into them for extra stats."],
  ["CONTROLS","Touch: drag the left side to move, hold the big button to fire, tap the skill buttons. PC: WASD move, mouse aim, Space fire, Shift dash, C character, P pause, M sound."],
@@ -4594,6 +5141,15 @@ function drawChronicleLand(){
 function storyBtnRect(){var th=TH();return {x:W/2-230,y:H-th-24,w:460,h:th};}
 function drawStoryLand(){
   drawBackground();var b=storyBeat(G?G.storyIdx||0:0),r=storyBtnRect();
+  if(G&&G.bossDefeated){ /* BATCH 2 (LAND): sealed-gate story forwards to PREP */
+    ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font=UF(13,true);ctx.fillText("GATE "+G.act+" SEALED",W/2,80);
+    ctx.fillStyle="#f3edff";ctx.font="bold "+Math.round(22/scale)+"px Cinzel, Georgia, serif";ctx.fillText("Step through the portal",W/2,130);
+    textPlate(W/2-480,160,960,r.y-160-14);
+    ctx.fillStyle="#d9ccf0";ctx.font=UF(13,false);
+    wrapText("The Warden falls. A portal rises where it stood. Walk into it to open your PREP haven — equip, socket, craft — then CONTINUE into the next gate.",W/2,206,900,34);
+    mBtn(r.x,r.y,r.w,r.h,"\u2192 OPEN PREP",{fill:"#6d28d9",stroke:"#ffd700",size:15});
+    return;
+  }
   ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font=UF(12.5,true);ctx.fillText(b.act,W/2,64);
   ctx.fillStyle="#f3edff";ctx.font="bold "+Math.round(24/scale)+"px Cinzel, Georgia, serif";ctx.fillText(b.title,W/2,112);
   var lines=b.text.filter(function(t){return t;}),txt=lines.join(" ");
@@ -4646,7 +5202,7 @@ function drawHUDLand(h){
   ctx.textAlign="right";ctx.font=UF(14,true);
   ctx.fillStyle="#ffd700";ctx.fillText("\u25c9 "+fmt(SAVE.gold+G.goldRun),RR,P+46);
   ctx.fillStyle="#5ad2ff";ctx.fillText("\u25c6 "+fmt(SAVE.gems+G.gemRun),RR,P+88);
-  ctx.fillStyle="#f6f0ff";ctx.font=UF(12,true);ctx.fillText("Kills "+G.kills+" / "+G.killTarget,RR,P+128);
+  ctx.fillStyle="#f6f0ff";ctx.font=UF(12,true);ctx.fillText(G.bossDefeated?"GATE SEALED \u2014 FIND THE PORTAL":"Kills "+G.kills+" / "+G.killTarget,RR,P+128);
   var gl=[];if(G.layoutName)gl.push(G.layoutName);if(G.hazardName)gl.push(G.hazardName);if(G.modName)gl.push(G.modName);
   ctx.fillStyle="#d9cdf0";
   for(var i=0;i<gl.length;i++){fitFont(gl[i],10.5,false,310-36);ctx.fillText(gl[i],RR,P+166+i*32);}
@@ -4677,8 +5233,10 @@ function drawChar(){
   if(LAND){drawCharLand();return;}
   drawBackground();
   textPlate(30,20,W-60,56);
-  ctx.textAlign="center";ctx.fillStyle="#e8dff5";ctx.font="bold 30px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("CHARACTER",W/2,46);
-  ctx.font="12px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle="#8b7bb8";ctx.fillText("Tap a slot to inspect · tap a gem then a socket to set it · EQUIP from the bag",W/2,66);
+  ctx.textAlign="center";ctx.fillStyle=CHAR.from==="prep"?"#ffd700":"#e8dff5";ctx.font="bold 30px Nunito, 'Trebuchet MS', sans-serif";
+  ctx.fillText(CHAR.from==="prep"?("PREP \u2014 GATE "+((G?G.act:1)+1)+" AWAITS"):"CHARACTER",W/2,46);
+  ctx.font="12px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle="#8b7bb8";
+  ctx.fillText(CHAR.from==="prep"?"Equip, socket, craft \u00b7 CONTINUE starts the next gate":"Tap a slot to inspect · tap a gem then a socket to set it · EQUIP from the bag",W/2,66);
   /* paper doll */
   var s=skinById(SAVE.equipped);
   textPlate(165,100,390,330);
@@ -4706,7 +5264,8 @@ function drawChar(){
   }
   /* selected slot detail OR bag */
   if(CHAR.sel&&SAVE.gear[CHAR.sel])drawCharDetail();else drawCharBag();
-  bigBtn(W/2-140,H-70,280,50,"← BACK  (C)");
+  bigBtn(W/2-140,H-70,280,50,CHAR.from==="prep"?"CONTINUE \u2192 GATE "+((G?G.act:1)+1)+"   [C]":"\u2190 BACK  (C)",CHAR.from==="prep");
+  if(CHAR.from==="prep")bigBtn(W-292,H-84,120,44,"\u2692 CRAFT"); /* BATCH 2: the bench door on desktop PREP */
   if(CHAR.toast&&CHAR.toast.t>0){CHAR.toast.t-=1/60;ctx.globalAlpha=Math.min(1,CHAR.toast.t);
     textPlate(W/2-200,H-130,400,40);ctx.fillStyle="#ffd700";ctx.font="bold 15px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";
     ctx.fillText(CHAR.toast.txt,W/2,H-104);ctx.globalAlpha=1;}
@@ -4791,6 +5350,7 @@ function trunc(s,n){return s.length>n?s.slice(0,n-1)+"…":s;}
 function handleCharTap(p){
   if(LAND){handleCharTapLand(p);return;}
   if(hitBtn(W/2-140,H-70,280,50,p)){closeChar();return;}
+  if(CHAR.from==="prep"&&hitBtn(W-292,H-84,120,44,p)){openCraft("prep");return;} /* BATCH 2: the bench door on the PREP screen */
   for(var k in CHAR_SLOT_POS){var sp=CHAR_SLOT_POS[k];
     if(hitBtn(sp.x,sp.y,CHAR_SB,CHAR_SB,p)){
       if(CHAR.sel===k)CHAR.sel=null;else CHAR.sel=k;
@@ -4857,7 +5417,15 @@ function drawHelp(){
     "M toggles sound on/off (kept between sessions).",
     "",
     "STORY — seal gates to unlock the CHRONICLE,",
-    "chapter by chapter. No real money — all in-game."
+    "chapter by chapter. No real money — all in-game.",
+    "",
+    "CRAFT BENCH (B) — salvage gear into shards; forge",
+    "gear up a tier, reroll a stat, fuse 3 identical",
+    "gems into the next grade. Shards persist forever.",
+    "",
+    "PREP — after each sealed gate a portal opens.",
+    "Step in to equip and craft; CONTINUE descends.",
+    "Every arrival: the Wraithlit descends as an angel."
   ];
   for(var i=0;i<lines.length;i++)ctx.fillText(lines[i],80,150+i*30);
   bigBtn(W/2-140,H-90,280,56,"← BACK");
@@ -4887,13 +5455,17 @@ cv.addEventListener("touchstart",function(e){
         var LI=landIcons();
         if(hitBtn(LI.pause.x-6,LI.pause.y,LI.pause.w+12,LI.pause.h+12,p)){G.paused=!G.paused;continue;}
         if(hitBtn(LI.bag.x-6,LI.bag.y,LI.bag.w+12,LI.bag.h+12,p)){openChar("play");continue;}
+        if(potAt(p)){if(drinkPotion())continue; /* BATCH 2b: the potion button — refused taps fall through */ continue;}
         var abL0=abilAt(p);
         if(abL0){if(abL0==="dash"){tryDash();}else if(abL0==="fire"){G.fireTouch=true;}else{castAbility(abL0);}continue;}
+        if(G.portal){beginDescent();continue;} /* BATCH 2 (item 1): any tap steps through the portal */
         if(p.x<W*0.42){G.joy.id=e.changedTouches[i].identifier;setJoy(p);}else{G.fireTouch=true;}
       }else{
       if(hitBtn(W-66*UIK,H+BY-66*UIK,60*UIK,60*UIK,p)){G.paused=!G.paused;continue;}
       if(hitBtn(W-130*UIK,H+BY-66*UIK,60*UIK,60*UIK,p)){openChar("play");continue;}
+      if(potAt(p)){drinkPotion();continue;} /* BATCH 2b: no-op on portrait (no rect) but wired for symmetry */
       var ab0=abilAt(p);if(ab0){if(ab0==="dash"){tryDash();}else{castAbility(ab0);}continue;}
+      if(G.portal){beginDescent();continue;} /* BATCH 2 (item 1): portrait tap steps through the portal */
       var db=G.dashBtn;
       if(Math.sqrt((p.x-db.x)*(p.x-db.x)+(p.y-db.y-BY)*(p.y-db.y-BY))<db.r+10){db.active=true;tryDash();continue;}
       if(p.x<W*0.55){G.joy.id=e.changedTouches[i].identifier;setJoy(p);}else{G.fireTouch=true;}
@@ -4932,12 +5504,15 @@ cv.addEventListener("mousedown",function(e){
       var miY3=(G.layoutName||G.hazardName)?188:128;
       if(hitBtn(W-64,miY3,48,48,p)){G.paused=!G.paused;return;}
       if(hitBtn(W-120,miY3,48,48,p)){openChar("play");return;}
+      if(potAt(p)){drinkPotion();return;} /* BATCH 2b: click the potion on LAND too */
       var abM0=abilAt(p);if(abM0){if(abM0==="dash"){tryDash();}else{castAbility(abM0);}return;}
+      if(G.portal){beginDescent();return;} /* BATCH 2: desktop click steps through too */
       if(p.x<W*0.42){G.joy.id="mouse";setJoy(p);}
       return;
     }
     if(hitBtn(W-66,H+BY-66,60,60,p)){G.paused=!G.paused;return;}
     if(hitBtn(W-130,H+BY-66,60,60,p)){openChar("play");return;}
+    if(potAt(p)){drinkPotion();return;} /* BATCH 2b: desktop potion click */
     var ab1=abilAt(p);if(ab1){if(ab1==="dash"){tryDash();}else{castAbility(ab1);}return;}
     var db=G.dashBtn;
     if(Math.sqrt((p.x-db.x)*(p.x-db.x)+(p.y-db.y-BY)*(p.y-db.y-BY))<db.r+10){tryDash();return;}
@@ -4981,9 +5556,11 @@ window.addEventListener("keydown",function(e){
     if(STATE==="lobby"&&(k==="c"||k==="i"))openChar("lobby");
     if(STATE==="lobby"&&k==="t")STATE="talents";
     else if(STATE==="talents"&&(k==="t"||k==="escape"))STATE="lobby";else if(STATE==="loadout"&&k==="escape")STATE="lobby";if(STATE==="gemshop"&&k==="escape")STATE="shop";else if(STATE==="shop"&&k==="escape")STATE="lobby";
+    if(STATE==="lobby"&&k==="b")openCraft("lobby"); /* BATCH 2: B opens the bench */
+    if(STATE==="craft"&&k==="escape"){if(CRAFT.from==="prep"){STATE="char";}else STATE="lobby";}
     if(STATE==="lobby"&&(k==="arrowleft"||k==="a"))lobbySelStep(-1);
     if(STATE==="lobby"&&(k==="arrowright"||k==="d"))lobbySelStep(1);
-    else if((STATE==="bag"||STATE==="char")&&(k==="c"||k==="i"||k==="escape"))closeChar();
+    if((STATE==="bag"||STATE==="char")&&(k==="c"||k==="i"||k==="escape"))closeChar();
     if([" ","arrowup","arrowdown","arrowleft","arrowright"].indexOf(k)>=0)e.preventDefault();
     return;
   }
@@ -4992,11 +5569,18 @@ window.addEventListener("keydown",function(e){
     if(k==="p"||k==="escape")G.paused=!G.paused;
     if(k==="shift"&&!e.repeat){var kk=G.keys,mx2=(kk["d"]||kk["arrowright"]?1:0)-(kk["a"]||kk["arrowleft"]?1:0),my2=(kk["s"]||kk["arrowdown"]?1:0)-(kk["w"]||kk["arrowup"]?1:0);G.holdDash=(mx2||my2)?{x:mx2,y:my2}:null;tryDash();}
     if(k===" ")G.fireTouch=true;
-    if(k==="q"&&!e.repeat)castAbility(ABIL_IDS[0]);
+    if(k==="q"&&!e.repeat){if(!drinkPotion())castAbility(ABIL_IDS[0]);} /* BATCH 2b: Q drinks first, casts slot 1 otherwise */
     if(k==="e"&&!e.repeat)castAbility(ABIL_IDS[1]);
     if(k==="r"&&!e.repeat)castAbility(ABIL_IDS[2]);
     if(k==="i"||k==="c")openChar("play");
-  }else if(STATE==="story"&&(k==="enter"||k===" ")){STATE="play";G.paused=false;}
+  }else if(STATE==="story"&&(k==="enter"||k===" ")){
+    if(G&&G.bossDefeated)beginDescent(); /* BATCH 2: sealed-gate story → PREP */
+    else{STATE="play";G.paused=false;}
+  }else if(STATE==="craft"&&(k==="escape"||k==="b")){
+    if(CRAFT.from==="prep")STATE="char";else STATE="lobby"; /* BATCH 2: Esc/B leaves the bench */
+  }else if(STATE==="craft"&&(k==="1"||k==="2"||k==="3")){ /* BATCH 2b: 1/2/3 switch bench tabs */
+    CRAFT.tab=["gear","gems","perms"][+k-1];CRAFT.page=0;
+  }else if(STATE==="char"&&CHAR.from==="prep"&&k==="c"){closeChar();} /* BATCH 2: C on PREP = CONTINUE */
   else if((STATE==="bag"||STATE==="char")&&(k==="i"||k==="c"||k==="escape")){closeChar();}
   else if(STATE==="chronicle"&&k==="escape"){STATE=G&&G.chronFrom==="play"?"play":"lobby";}
   else if(k==="enter"||k===" "){
@@ -5031,6 +5615,12 @@ function handlePauseTap(p){
 }
 function handleTap(p){
   if(STATE==="story"){
+    /* BATCH 2: after a sealed gate the story screen forwards to PREP instead of play */
+    if(G&&G.bossDefeated){
+      if(LAND){var sr0=storyBtnRect();if(hitBtn(sr0.x,sr0.y,sr0.w,sr0.h,p)||p.y>sr0.y-10)beginDescent();}
+      else if(hitBtn(W/2-170,my(H-160),340,MBTN_H(62),p)||p.y>my(H-200))beginDescent();
+      return;
+    }
     if(LAND){var sr=storyBtnRect();if(hitBtn(sr.x,sr.y,sr.w,sr.h,p)||p.y>sr.y-10){STATE="play";if(G)G.paused=false;}return;}
     if(hitBtn(W/2-170,my(H-120),340,MBTN_H(62),p)||p.y>my(H-200)){STATE="play";if(G)G.paused=false;}
     return;
@@ -5052,6 +5642,7 @@ function handleTap(p){
         else if(sb2.act==="char")openChar("lobby");else STATE="chronicle";return;}}
     if(hitBtn(LB.skill.x,LB.skill.y,LB.skill.w,LB.skill.h,p)){STATE="talents";return;}
     if(hitBtn(LB.abil.x,LB.abil.y,LB.abil.w,LB.abil.h,p)){openLoadout();return;}
+    if(hitBtn(LB.craft.x,LB.craft.y,LB.craft.w,LB.craft.h,p)){openCraft("lobby");return;} /* BATCH 2: the bench from the lobby */
     return;}
   if(hitBtn(108,505,48,46,p)){lobbySelStep(-1);return;}
     if(hitBtn(564,505,48,46,p)){lobbySelStep(1);return;}
@@ -5062,7 +5653,9 @@ function handleTap(p){
     if(hitBtn(W/2+5,706,165,54,p)){STATE="chronicle";return;}
     if(hitBtn(W/2-170,770,165,54,p)){STATE="talents";return;}
     if(hitBtn(W/2+5,770,165,54,p)){openLoadout();return;}
+    if(hitBtn(W/2-170,842,340,50,p)){openCraft("lobby");return;} /* BATCH 2: the bench from the lobby */
   }else if(STATE==="loadout"){loadoutTap(p);
+  }else if(STATE==="craft"){craftTap(p);return; /* BATCH 2: the bench */
   }else if(STATE==="talents"){handleTalentTap(p);
   }else if(STATE==="gemshop"){gemShopTap(p);
   }else if(STATE==="shop"){if(LAND){if(backHit(p))STATE="lobby";return;} /* phone: item taps fire on finger-up so scrolling never buys */
@@ -5122,6 +5715,7 @@ function frame(now){
   else if(STATE==="talents")drawTalents();
   else if(STATE==="loadout")drawLoadout();
   else if(STATE==="bag"||STATE==="char")drawChar();
+  else if(STATE==="craft")drawCraft();
   else if(STATE==="story")drawStory();
   else if(STATE==="chronicle")drawChronicle();
   else if(STATE==="dead")drawEnd(false);
