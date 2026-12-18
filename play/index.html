@@ -510,8 +510,15 @@ function dropLoot(x,y,forceMin){
   var cur=SAVE.gear[it.slot];
   it.better=it.score>itemScore(cur);
   G.loot.push(it);
-  floatText(x,y-18,it.tierName+" "+SLOT_LABEL[it.slot],it.col);
-  burst(x,y,it.col,10,120);
+  var ti=it.tierIdx;
+  floatText(x,y-18,(ti>=1?"\u2605 ":"")+it.tierName+" "+SLOT_LABEL[it.slot],it.col);
+  burst(x,y,it.col,10+ti*8,120+ti*40);
+  if(ti>=1){ /* drop flare: expanding rings, a sound, and a little shake for the big ones */
+    G.fx.push({k:"ring",x:x,y:y,r:50+ti*30,t:0,life:.5,col:it.col});
+    if(ti>=2)G.fx.push({k:"ring",x:x,y:y,r:100+ti*30,t:0,life:.8,col:"#ffffff"});
+    if(ti>=3)G.shake=Math.max(G.shake,4);
+    SFX.lootDrop(ti);
+  }
 }
 function dropGem(x,y){
   x=clamp(x,60,2400-60);y=clamp(y,60,1800-60);
@@ -657,13 +664,33 @@ var AC=null;
 function ac(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}if(AC&&AC.state==="suspended")AC.resume();if(AC)ambSync();return AC;}
 /* MUTE (Dec 6): persistent across sessions via SAVE.mute; gate every sound + the ambient loop. */
 function sfxMuted(){return !!(SAVE&&SAVE.mute);}
+/* SOUND PASS (Dec 17): every tone now has a 6 ms fade-in (no clicks) and a low-pass filter that rounds off the
+   harsh square/saw edge. The attack sounds (shoot, hit, kill, xp) are also rate-limited so rapid fire is a soft
+   patter instead of a buzz. */
+var SFX_LAST={};
+function sfxGate(k,ms){var n=performance.now();if(n-(SFX_LAST[k]||0)<ms)return false;SFX_LAST[k]=n;return true;}
 function tone(f,dur,type,vol,slide){
   var a=ac();if(!a)return;
   if(sfxMuted())return;
-  try{var o=a.createOscillator(),g=a.createGain();o.type=type||"square";o.frequency.value=f;
-  if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),a.currentTime+dur);
-  g.gain.value=vol||0.06;g.gain.exponentialRampToValueAtTime(0.0001,a.currentTime+dur);
-  o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+dur);}catch(e){}
+  try{var o=a.createOscillator(),g=a.createGain(),fl=a.createBiquadFilter(),t0=a.currentTime;
+  o.type=type||"square";o.frequency.value=f;
+  if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t0+dur);
+  fl.type="lowpass";fl.frequency.value=(o.type==="sine"||o.type==="triangle")?7000:1700;
+  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(vol||0.06,t0+0.006);g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+  o.connect(fl);fl.connect(g);g.connect(a.destination);o.start();o.stop(t0+dur+0.02);}catch(e){}
+}
+var NOISE_BUF=null;
+/* a short filtered noise puff: used for the soft thud of a hit instead of a sawtooth buzz */
+function puff(dur,vol,freq){
+  var a=ac();if(!a)return;
+  if(sfxMuted())return;
+  try{
+    if(!NOISE_BUF){NOISE_BUF=a.createBuffer(1,a.sampleRate*0.2|0,a.sampleRate);var d=NOISE_BUF.getChannelData(0);for(var i=0;i<d.length;i++)d[i]=Math.random()*2-1;}
+    var src=a.createBufferSource(),bp=a.createBiquadFilter(),g=a.createGain(),t0=a.currentTime;
+    src.buffer=NOISE_BUF;bp.type="bandpass";bp.frequency.value=freq||800;bp.Q.value=.9;
+    g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(vol,t0+0.004);g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+    src.connect(bp);bp.connect(g);g.connect(a.destination);src.start(t0);src.stop(t0+dur+0.02);
+  }catch(e){}
 }
 /* QUIET AMBIENT LOOP (Dec 6): two detuned sines + slow LFO wobble, gain ~0.008 so it never
    dominates combat SFX. One persistent graph per session; stopped/started by ambSync(). */
@@ -695,17 +722,24 @@ function toggleMute(){
   SAVE.mute=!sfxMuted();saveWrite();ambSync();
 }
 var SFX={
-  shoot:function(){tone(rand(680,760),0.07,"square",0.03,-220);},
-  hit:function(){tone(180,0.08,"sawtooth",0.05,-90);},
-  kill:function(){tone(320,0.16,"sawtooth",0.06,-240);},
-  xp:function(){tone(990,0.06,"sine",0.04,300);},
-  hurt:function(){tone(110,0.2,"sawtooth",0.08,-60);},
+  shoot:function(){if(!sfxGate("shoot",85))return;tone(rand(300,340),0.07,"triangle",0.022,-120);},
+  hit:function(){if(!sfxGate("hit",55))return;puff(0.06,0.05,rand(650,950));tone(rand(120,150),0.07,"sine",0.03,-40);},
+  kill:function(){if(!sfxGate("kill",70))return;puff(0.12,0.06,rand(500,700));tone(rand(210,250),0.16,"triangle",0.04,-110);},
+  xp:function(){if(!sfxGate("xp",45))return;tone(rand(860,940),0.05,"sine",0.022,160);},
+  hurt:function(){if(!sfxGate("hurt",120))return;puff(0.12,0.07,300);tone(100,0.2,"triangle",0.07,-50);},
+  /* rare+ drops announce themselves: rare = soft two-note chime, epic = three notes, legendary = rising arpeggio + low swell */
+  lootDrop:function(ti){
+    if(ti<1)return;
+    var n=[[880,1320],[660,880,1320],[523,659,784,1047]][Math.min(3,ti)-1],i;
+    for(i=0;i<n.length;i++)(function(f,d){setTimeout(function(){tone(f,.28+ti*.06,"sine",.04+ti*.008);tone(f*2,.2,"sine",.012);},d);})(n[i],i*(ti>=3?95:80));
+    if(ti>=3)setTimeout(function(){tone(130,.7,"sine",.06,-20);},0);
+  },
   dash:function(){tone(500,0.12,"sine",0.05,500);},
   buy:function(){tone(660,0.1,"sine",0.07);setTimeout(function(){tone(880,0.12,"sine",0.07);},90);},
   deny:function(){tone(160,0.15,"square",0.06,-60);},
   level:function(){tone(523,0.12,"sine",0.07);setTimeout(function(){tone(659,0.12,"sine",0.07);},100);setTimeout(function(){tone(784,0.18,"sine",0.07);},200);},
   boss:function(){tone(98,0.5,"sawtooth",0.08,-40);setTimeout(function(){tone(78,0.6,"sawtooth",0.07,-30);},320);},
-  pickup:function(){tone(1240,0.05,"triangle",0.045,180);},
+  pickup:function(){if(!sfxGate("pickup",40))return;tone(1100,0.06,"triangle",0.03,120);},
   death:function(){tone(300,0.5,"sawtooth",0.08,-200);setTimeout(function(){tone(150,0.7,"sawtooth",0.07,-110);},260);setTimeout(function(){tone(75,0.9,"sine",0.08,-45);},560);}
 };
 
@@ -3194,21 +3228,34 @@ function drawWorld(){
     drawGemBeacon(g.x,g.y,(g.x*.013+g.y*.007),"#5ad2ff",.55);
     glow(g.x,g.y,20,"#5ad2ff",.7);
     ctx.fillStyle="#5ad2ff";ctx.save();ctx.translate(g.x,g.y);ctx.rotate(Math.PI/4);ctx.fillRect(-6,-6,12,12);ctx.fillStyle="rgba(255,255,255,.55)";ctx.fillRect(-6,-6,12,4);ctx.restore();}
+  var LBL=[];
   for(var L=0;L<G.loot.length;L++){var it=G.loot[L];
     var bob=Math.sin(it.t*3)*3;
     ctx.fillStyle="rgba(0,0,0,.55)";ctx.beginPath();ctx.ellipse(it.x,it.y+14,10,4,0,0,7);ctx.fill();
     if(it.slot==="gem")drawGemBeacon(it.x,it.y,it.t,it.col,1);
-    // rarity light beam
-    var bm=ctx.createLinearGradient(it.x,it.y-46,it.x,it.y+10);
-    bm.addColorStop(0,"rgba(0,0,0,0)");bm.addColorStop(1,hexA(it.col,.3+(it.tierIdx*.1)));
-    ctx.fillStyle=bm;ctx.fillRect(it.x-7,it.y-46,14,54);
+    lootBack(it);
     if(it.slot==="gem"){ctx.fillStyle=it.col;ctx.save();ctx.translate(it.x,it.y+bob);ctx.rotate(Math.PI/4);ctx.shadowColor=it.col;ctx.shadowBlur=10;ctx.fillRect(-7,-7,14,14);ctx.restore();}
-    else drawLootIcon(it.x,it.y+bob,it,1);
+    else drawLootIcon(it.x,it.y+bob,it,1+it.tierIdx*.22);
     // plain-language tag: green UPGRADE arrow if better than what you wear, else BAG
     ctx.textAlign="center";ctx.font="bold 11px Nunito, 'Trebuchet MS', sans-serif";
+    var ty=it.slot!=="gem"&&it.tierIdx>=1?it.y-46-it.tierIdx*5:it.y-50,stg=0;
+    if(it.slot!=="gem"){ /* label block = UPGRADE/BAG line + name line; push it up until it clears every block placed already */
+      var lw=70,lh=16;
+      if(it.tierIdx>=1){ctx.save();ctx.font="800 "+(11+it.tierIdx*1.5)+"px Nunito, 'Trebuchet MS', sans-serif";lw=Math.max(100,ctx.measureText(it.tierName.toUpperCase()+" "+it.name).width+14);ctx.restore();lh=40;}
+      for(var tryN=0;tryN<8;tryN++){
+        var hit=null;
+        for(var Lk=0;Lk<LBL.length;Lk++){var bq=LBL[Lk];
+          if(Math.abs(bq.x-it.x)<(bq.w+lw)/2&&ty-lh+4<bq.y1&&ty+4>bq.y0){hit=bq;break;}}
+        if(!hit)break;
+        ty=hit.y0-4;stg++;
+      }
+      LBL.push({x:it.x,w:lw,y0:ty-lh+4,y1:ty+4});
+    }
     if(it.slot==="gem"){ctx.fillStyle=it.col;ctx.fillText("◆ GEM",it.x,it.y-50);}
-    else if(it.better){ctx.fillStyle="#7aff9a";ctx.fillText("▲ UPGRADE",it.x,it.y-50+Math.sin(it.t*4)*2);}
-    else{ctx.fillStyle="#b8a8d8";ctx.fillText("→ BAG",it.x,it.y-50);}
+    else if(it.better){ctx.fillStyle="#7aff9a";ctx.fillText("▲ UPGRADE",it.x,ty+Math.sin(it.t*4)*2);}
+    else{ctx.fillStyle="#b8a8d8";ctx.fillText("→ BAG",it.x,ty);}
+    if(stg>0){ctx.strokeStyle="rgba(255,255,255,.25)";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(it.x,it.y-30);ctx.lineTo(it.x,ty+4);ctx.stroke();}
+    if(it.slot!=="gem"&&it.tierIdx>=1)lootLabel(it,ty);
     ctx.fillStyle=it.col;ctx.fillText(it.slot==="gem"?"":SLOT_ICON[it.slot],it.x,it.y+26);
   }
   var es=G.enemies.slice().sort(function(a,b){return a.y-b.y;});
@@ -3242,6 +3289,7 @@ function drawWorld(){
     ctx.restore();}
   ctx.globalAlpha=1;
   ctx.restore();
+  drawLootArrows();
   ctx.drawImage(softVignette(),0,0);
   var hpf=G.hero.hp/G.hero.maxhp;
   if(hpf<.35&&STATE==="play"){var pu=.5+.5*Math.sin(G.t*6),ga=(.35-hpf)/.35*(.16+.12*pu);
@@ -3416,6 +3464,59 @@ function hexA(hex,a){
   return "rgba("+parseInt(h.substr(0,2),16)+","+parseInt(h.substr(2,2),16)+","+parseInt(h.substr(4,2),16)+","+a+")";
 }
 /* Hand-drawn loot icons: a sword for weapons, a cuirass for armor. */
+/* ---------- Rarity presentation for ground loot (Dec 17) ----------
+   common: as before. rare: tall tinted beam + ground ring + larger icon + name. epic: adds a light pillar and
+   rising sparkles. legendary: full beacon, biggest icon, bright name. Epic and legendary also get an edge arrow
+   when they are off-screen (drawLootArrows). */
+function lootBack(it){
+  var t=it.tierIdx,col=it.col,T=it.t,x=it.x,y=it.y;
+  if(it.slot==="gem"){
+    var bg=ctx.createLinearGradient(x,y-46,x,y+10);bg.addColorStop(0,"rgba(0,0,0,0)");bg.addColorStop(1,hexA(col,.3+t*.1));
+    ctx.fillStyle=bg;ctx.fillRect(x-7,y-46,14,54);return;
+  }
+  var bh=46+t*42,bw=14+t*8,pu=.8+.2*Math.sin(T*(3+t));
+  var bm=ctx.createLinearGradient(x,y-bh,x,y+10);
+  bm.addColorStop(0,"rgba(0,0,0,0)");bm.addColorStop(1,hexA(col,Math.min(.95,(.28+t*.17)*pu)));
+  ctx.fillStyle=bm;ctx.fillRect(x-bw/2,y-bh,bw,bh+8);
+  if(t<1)return;
+  glow(x,y+8,22+t*14,col,.5+.1*t);
+  var ph=(T*(.8+.3*t))%1,rr=12+ph*(18+t*10);
+  ctx.save();ctx.strokeStyle=hexA(col,(1-ph)*.85);ctx.lineWidth=2+t*.6;
+  ctx.beginPath();ctx.ellipse(x,y+12,rr,rr*.38,0,0,7);ctx.stroke();ctx.restore();
+  if(t>=2)drawGemBeacon(x,y,T,col,t>=3?.85:.4);
+  if(t>=2){
+    var n=3+t*2;ctx.save();ctx.globalCompositeOperation="lighter";
+    for(var q=0;q<n;q++){var pp=(T*.7+q/n)%1,px=x+Math.sin(q*2.1+T)*(10+t*3),py=y-pp*(60+t*22),r=1.6+t*.7;
+      ctx.strokeStyle=hexA("#ffffff",(1-pp)*.9);ctx.lineWidth=1.1;ctx.beginPath();
+      ctx.moveTo(px-r,py);ctx.lineTo(px+r,py);ctx.moveTo(px,py-r*1.5);ctx.lineTo(px,py+r*1.5);ctx.stroke();}
+    ctx.restore();
+  }
+}
+function lootLabel(it,ty){
+  var t=it.tierIdx,txt=it.tierName.toUpperCase()+" "+it.name,y=ty-16-t*2;
+  ctx.save();ctx.textAlign="center";ctx.font="800 "+(11+t*1.5)+"px Nunito, 'Trebuchet MS', sans-serif";ctx.lineJoin="round";
+  ctx.lineWidth=5;ctx.strokeStyle="rgba(8,4,16,.95)";ctx.strokeText(txt,it.x,y);
+  if(t>=2){ctx.shadowColor=it.col;ctx.shadowBlur=8+t*3;}
+  ctx.fillStyle=t>=3?"#fff3b0":it.col;ctx.fillText(txt,it.x,y);ctx.restore();
+}
+/* edge arrows toward epic/legendary drops that are off-screen; returns how many it drew */
+function drawLootArrows(){
+  if(!G||!G.cam)return 0;
+  var n=0,cx=W/2,cy=H/2,mx=34,my1=Math.max(96,H*.16),my2=Math.max(110,H*.2);
+  for(var i=0;i<G.loot.length;i++){
+    var it=G.loot[i];if(it.slot==="gem"||it.tierIdx<2)continue;
+    var sx=it.x-G.cam.x,sy=it.y-G.cam.y;
+    if(sx>-30&&sx<W+30&&sy>-30&&sy<H+30)continue;
+    var a=Math.atan2(sy-cy,sx-cx),ex=Math.max(mx,Math.min(W-mx,sx)),ey=Math.max(my1,Math.min(H-my2,sy));
+    var pu=.75+.25*Math.sin((G.t||0)*5+i),sz=(it.tierIdx>=3?15:12)*pu;
+    ctx.save();ctx.translate(ex,ey);ctx.rotate(a);
+    ctx.shadowColor=it.col;ctx.shadowBlur=14;ctx.fillStyle=it.col;
+    ctx.beginPath();ctx.moveTo(sz,0);ctx.lineTo(-sz*.7,sz*.8);ctx.lineTo(-sz*.3,0);ctx.lineTo(-sz*.7,-sz*.8);ctx.closePath();ctx.fill();
+    ctx.shadowBlur=0;ctx.strokeStyle="rgba(255,255,255,.9)";ctx.lineWidth=1.4;ctx.stroke();
+    ctx.restore();n++;
+  }
+  return n;
+}
 function drawLootIcon(x,y,it,sc){
   ctx.save();ctx.translate(x,y);ctx.scale(sc||1,sc||1);
   ctx.shadowColor=it.col;ctx.shadowBlur=8+it.tierIdx*4;
