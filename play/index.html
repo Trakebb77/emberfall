@@ -6785,7 +6785,7 @@ cv.addEventListener("touchstart",function(e){
   for(var i=0;i<e.changedTouches.length;i++){
     var p=toLogical(e.changedTouches[i]);
     if(STATE==="play"){
-      if(G.paused){handlePauseTap(p);continue;}
+      if(G.paused){if(pauseIconHit(p)){G.paused=false;continue;}handlePauseTap(p);continue;}
       if(LAND){
         /* LANDSCAPE: pause/bag top-right, skills in the Diablo arc, joystick left third.
            FIRE hit → hold-to-fire (auto-attack); fireTouch clears on touchend. */
@@ -6842,7 +6842,7 @@ cv.addEventListener("mousedown",function(e){
   if(STATE==="achievements"){achDragStart(p);} /* BATCH 3 (B7) */
   if(!G){handleTap(p);return;}
   if(STATE==="play"){
-    if(G.paused){handlePauseTap(p);return;}
+    if(G.paused){if(pauseIconHit(p)){G.paused=false;return;}handlePauseTap(p);return;}
     if(LAND){
       var miY3=(G.layoutName||G.hazardName)?188:128;
       if(hitBtn(W-64,miY3,48,48,p)){G.paused=!G.paused;return;}
@@ -6906,6 +6906,7 @@ window.addEventListener("keydown",function(e){
     if(STATE==="lobby"&&k==="t")STATE="talents";
     else if(STATE==="talents"&&(k==="t"||k==="escape"))STATE="lobby";else if(STATE==="loadout"&&k==="escape")STATE="lobby";if(STATE==="gemshop"&&k==="escape")STATE="shop";else if(STATE==="shop"&&k==="escape")STATE="lobby";
     if(STATE==="achievements"&&k==="escape")STATE="lobby"; /* BATCH 3 (B7) */
+    if(STATE==="help"&&(k==="escape"||k==="enter"||k===" "))STATE="lobby"; /* polish: help had no keyboard exit */
     if(STATE==="lobby"&&k==="b")openCraft("lobby"); /* BATCH 2: B opens the bench */
     if(STATE==="craft"&&k==="escape"){if(CRAFT.from==="prep"){STATE="char";}else STATE="lobby";}
     if(STATE==="lobby"&&(k==="arrowleft"||k==="a"))lobbySelStep(-1);
@@ -6953,6 +6954,12 @@ function abandonRun(){
   SAVE.gold+=G.goldRun;SAVE.gems+=G.gemRun;SAVE.kills+=G.kills;SAVE.runs++;
   if(G.kills>SAVE.best)SAVE.best=G.kills;
   saveWrite();G=null;STATE="lobby";
+}
+/* polish: tapping the pause icon again resumes (only the RESUME button did before) */
+function pauseIconHit(p){
+  if(!G||G.charPaused)return false;
+  if(LAND){var LI=landIcons();return hitBtn(LI.pause.x-6,LI.pause.y,LI.pause.w+12,LI.pause.h+12,p)||hitBtn(W-64,(G.layoutName||G.hazardName)?188:128,48,48,p);}
+  return hitBtn(W-66*UIK,H+BY-66*UIK,60*UIK,60*UIK,p)||hitBtn(W-66,H+BY-66,60,60,p);
 }
 function handlePauseTap(p){
   if(LAND){pauseTapLand(p);return;}
