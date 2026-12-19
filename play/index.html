@@ -359,7 +359,7 @@ var SKIN_LORE={seraphim:["Twin-Halo Seraphim","Six white wings and two halos. Bu
   bloodmoon:["Crimson Fallen","Ragged red wings, torn and still burning."],eclipse:["Eclipse Fallen","The sun went dark behind it. Its halo is a scar."],
   riftborn:["Riftborn Fallen","Ember-torn wings and a halo split by the rift."]};
 SKINS.forEach(function(s){var o=SKIN_ORDER[s.id];if(o){s.order=o;var l=SKIN_LORE[s.id];if(l){s.name=l[0];s.desc=l[1];}}});
-var RARS=[{n:"COMMON",c:"#9aa"},{n:"RARE",c:"#5ad2ff"},{n:"EPIC",c:"#a78bfa"},{n:"LEGENDARY",c:"#ffd700"},{n:"MYTHIC",c:"#ff5a7a"}];
+var RARS=[{n:"COMMON",c:"#8a8fa3"},{n:"RARE",c:"#4aa3ff"},{n:"EPIC",c:"#a76bff"},{n:"LEGENDARY",c:"#ffc93a"},{n:"MYTHIC",c:"#ff5a2a"}];
 /* Shop order: rarity from lowest to highest, then price within each rarity. */
 SKINS.sort(function(a,b){return (a.rar||0)-(b.rar||0)||a.cost-b.cost;});
 var INV_MAX=32,GEM_STACK_MAX=99; /* bag slots; identical gems stack up to 99 per slot */
@@ -644,7 +644,12 @@ var GATE_MODS=[
   {n:"FRENZY",desc:"Enemies +40% speed",apply:function(){G.modEnemySp=1.4;}},
   {n:"ELITE",desc:"All foes carry an affix",apply:function(){G.modAllAffix=true;}},
   {n:"SWARM",desc:"Twice the spawn rate, half foe HP",apply:function(){G.modSpawn=2;G.modHp=.5;}},
-  {n:"TREASURE",desc:"+50% gold and XP, hero -15% speed",apply:function(){G.modGold=1.5;G.modXp=1.5;G.modHeroSp=.85;}}
+  {n:"TREASURE",desc:"+50% gold and XP, hero -15% speed",apply:function(){G.modGold=1.5;G.modXp=1.5;G.modHeroSp=.85;}},
+  /* EXPANSION 1 (Dec 19): four more risk/reward modifiers */
+  {n:"BOUNTY",desc:"Double gold, foes +25% speed",apply:function(){G.modGold=2;G.modEnemySp=1.25;}},
+  {n:"HORDE",desc:"60% more foes, +60% XP",apply:function(){G.modSpawn=1.6;G.modXp=1.6;}},
+  {n:"IRON TIDE",desc:"Foes have double HP, but XP and gold are doubled",apply:function(){G.modHp=2;G.modXp=2;G.modGold=2;}},
+  {n:"FRAIL KING",desc:"Elite foes everywhere, +80% XP, hero -10% speed",apply:function(){G.modAllAffix=true;G.modXp=1.8;G.modHeroSp=.9;}}
 ];
 /* Wall collision: circle vs G.walls rects. r<=0 means point test. */
 function wallHit(x,y,r){
@@ -736,9 +741,18 @@ var UNIQUES=[
   {slot:"chest",name:"Reliquary of the Martyr",stats:{maxhp:1.0,armor:0.06,regen:0.5}},
   {slot:"boots",name:"Treads of the Endless Stair",stats:{speed:0.08,maxhp:0.6,magnet:1.0}},
   {slot:"ring",name:"Signet of the Gilded Lie",stats:{crit:0.08,dmg:0.6,rate:0.25}},
-  {slot:"amulet",name:"Bellheart of Emberfall",stats:{regen:0.8,maxhp:0.6,magnet:0.8}}
+  {slot:"amulet",name:"Bellheart of Emberfall",stats:{regen:0.8,maxhp:0.6,magnet:0.8}},
+  /* EXPANSION 2 (Dec 19): six more named legendaries so every slot has two */
+  {slot:"weapon",name:"Gravewind, the Hollow Psalm",stats:{dmg:1.2,crit:0.10,rate:0.15}},
+  {slot:"helm",name:"Embercrown of the Last Gate",stats:{maxhp:1.2,crit:0.05,armor:0.06}},
+  {slot:"chest",name:"Vestments of the Unburnt",stats:{maxhp:1.4,armor:0.08,regen:0.9}},
+  {slot:"boots",name:"Windstep of the Ninth Bell",stats:{speed:0.10,magnet:1.3,maxhp:0.4}},
+  {slot:"ring",name:"Band of the Sundered Oath",stats:{dmg:0.8,crit:0.10,rate:0.18}},
+  {slot:"amulet",name:"Heartglass of the Choir",stats:{regen:1.1,maxhp:0.9,magnet:0.5}}
 ];
-function uniqueFor(slot){for(var i=0;i<UNIQUES.length;i++)if(UNIQUES[i].slot===slot)return UNIQUES[i];return null;}
+function uniqueFor(slot){ /* EXPANSION 2: random among this slot's legendaries that have not dropped yet */
+  var c=[];for(var i=0;i<UNIQUES.length;i++)if(UNIQUES[i].slot===slot&&!UNIQUES[i].taken)c.push(UNIQUES[i]);
+  return c.length?c[Math.floor(Math.random()*c.length)]:null;}
 /* Which stats each slot can roll (first entry is the slot's main stat). */
 var SLOT_STATS={weapon:["dmg","rate","crit"],helm:["maxhp","armor","crit"],chest:["maxhp","armor","regen"],boots:["speed","maxhp","magnet"],ring:["crit","dmg","rate"],amulet:["regen","magnet","maxhp"]};
 var STAT_LABEL={dmg:"Damage",rate:"Fire rate",crit:"Crit chance",maxhp:"Max HP",armor:"Armor",regen:"HP regen",speed:"Move speed",magnet:"Pickup range"};
@@ -800,7 +814,7 @@ function makeLoot(x,y,forceMin,slotForce){
   var slot=slotForce||SLOTS[irand(0,SLOTS.length-1)];
   /* BATCH 3 (B4): uniques — a rare roll from gate 8+; fixed identity and bonus spread,
      legendary tier, own colour and a star mark on the icon. */
-  if((G?G.act:1)>=8&&Math.random()<0.02){
+  if((G?G.act:1)>=8&&Math.random()<0.03){
     var uq=uniqueFor(slot);
     if(uq&&!uq.taken){ /* each unique drops once per save until worn/lost (sold/salvaged frees it) */
       var itU={id:"u"+(Date.now()%1e7)+"_"+(ITEM_SEQ++),slot:slot,x:x,y:y,t:rand(0,6),tierIdx:3,tierName:"Unique",col:"#ff8ad8",
@@ -1235,7 +1249,7 @@ function newGame(){sanitizeLoadout(); /* BATCH 4 FIX: pick the loadout of the ch
     fireTouch:false,dashBtn:{x:622,y:748,r:48*UIK,active:false},
     mouse:{x:ACX,y:ACY,down:false},area:"Ember Vale",cam:{x:0,y:0},
     keys:{},levelChoices:[],killTarget:60,act:1,pauseSel:0,
-    ab:{nova:0,aegis:0,storm:0,blink:0,blast:0,mend:0,pull:0,volley:0,rime:0,cinder:0,reave:0,whirl:0,leap:0,warcry:0},fx:[],trail:[],reviveLeft:(tal("revive")>0?1:0)+Math.round(tal("phoenix"))+perm("revival")
+    ab:{nova:0,aegis:0,storm:0,blink:0,blast:0,mend:0,pull:0,volley:0,rime:0,cinder:0,reave:0,meteor:0,chain:0,smite:0,terror:0,whirl:0,leap:0,warcry:0},fx:[],trail:[],reviveLeft:(tal("revive")>0?1:0)+Math.round(tal("phoenix"))+perm("revival")
   };
   G.hero.aegisT=0;G.hero.stormT=0;G.hero.stormAcc=0;G.hero.kick=0;G.hero.pierce=tal("pierce");
   /* BATCH 4 (A1): the Warden Blade — tougher, heavier, slower to swing */
@@ -1348,11 +1362,16 @@ var ABIL={
   rime:{key:"",name:"RIMEBURST",cd:14,col:"#7fd8ff",desc:"Frost ring: slows every nearby foe and chills them for damage."},
   cinder:{key:"",name:"CINDERSTORM",cd:18,col:"#ff8a3a",desc:"Fire cyclone: burns every foe around you, ticking twice."},
   reave:{key:"",name:"VOID REAVE",cd:20,col:"#b07aff",desc:"Shadow scythe: carves all foes in a wide arc and drinks their life."},
+  /* EXPANSION 1 (Dec 19): four more abilities */
+  meteor:{key:"",name:"METEOR",cd:16,col:"#ff6a2a",desc:"Calls three meteors down on the nearest foes. Each burns the ground it hits."},
+  chain:{key:"",name:"CHAIN BOLT",cd:8,col:"#9ad7ff",desc:"Lightning leaps between up to six foes, weakening each jump."},
+  smite:{key:"",name:"HOLY SMITE",cd:13,col:"#fff1a8",desc:"A cone of light ahead of you. Hurts foes and heals you for every one it strikes."},
+  terror:{key:"",name:"TERROR",cd:18,col:"#8a5cff",desc:"A dread wave: foes nearby are thrown back, slowed hard and shadow-scarred."},
   /* BATCH 4 FIX: three abilities that ONLY the Warden Blade (melee) can slot */
   whirl:{key:"",name:"BLADE WHIRL",cd:12,col:"#ff9d4d",melee:true,desc:"WARDEN ONLY. Spin with the blade for a second, cutting every foe around you four times."},
   leap:{key:"",name:"WARDEN LEAP",cd:9,col:"#ffd24a",melee:true,desc:"WARDEN ONLY. Vault at the nearest foe and crash down in a shockwave."},
   warcry:{key:"",name:"WAR CRY",cd:20,col:"#ff5a4d",melee:true,desc:"WARDEN ONLY. Six seconds of +40% damage and +30% swing speed, and nearby foes are shoved back."}};
-var ABIL_POOL=["nova","aegis","storm","blink","blast","mend","pull","volley","rime","cinder","reave"];
+var ABIL_POOL=["nova","aegis","storm","blink","blast","mend","pull","volley","rime","cinder","reave","meteor","chain","smite","terror"];
 var MELEE_ABIL=["whirl","leap","warcry"];
 var ABIL_IDS=["nova","aegis","storm"]; /* the 3 equipped abilities, in slot order (keys Q, E, R) */
 function curPool(){return klassNow()==="melee"?MELEE_ABIL.concat(ABIL_POOL):ABIL_POOL;} /* melee sees its own abilities first */
@@ -1437,6 +1456,19 @@ function drawAbilIcon(id,x,y,r,col,fillOn){
     ctx.beginPath();ctx.arc(4,4,8,-2.1,0.5);ctx.stroke();
     ctx.globalAlpha=.3;ctx.beginPath();ctx.arc(4,4,8,-2.1,0.5);ctx.fill();ctx.globalAlpha=1;
     ctx.beginPath();ctx.arc(-9,9,2.2,0,7);ctx.fill();
+  }else if(id==="meteor"){ /* falling rock with a fire tail */
+    ctx.beginPath();ctx.arc(3,3,5.6,0,7);ctx.globalAlpha=.4;ctx.fill();ctx.globalAlpha=1;ctx.stroke();
+    ctx.lineWidth=2.4;ctx.beginPath();ctx.moveTo(-1,-1);ctx.lineTo(-9,-9);ctx.moveTo(-3,2);ctx.lineTo(-10,-3);ctx.moveTo(2,-3);ctx.lineTo(-3,-10);ctx.stroke();
+  }else if(id==="chain"){ /* zig-zag bolt between two nodes */
+    ctx.beginPath();ctx.arc(-7,6,2.4,0,7);ctx.fill();ctx.beginPath();ctx.arc(7,-6,2.4,0,7);ctx.fill();
+    ctx.beginPath();ctx.moveTo(-6,5);ctx.lineTo(-1,2);ctx.lineTo(-3,-1);ctx.lineTo(3,-2);ctx.lineTo(1,-5);ctx.lineTo(6,-6);ctx.stroke();
+  }else if(id==="smite"){ /* cone of light with a cross */
+    ctx.beginPath();ctx.moveTo(-9,0);ctx.lineTo(9,-8);ctx.lineTo(9,8);ctx.closePath();ctx.globalAlpha=.3;ctx.fill();ctx.globalAlpha=1;ctx.stroke();
+    ctx.beginPath();ctx.moveTo(3,-3.6);ctx.lineTo(3,3.6);ctx.moveTo(-.6,0);ctx.lineTo(6.6,0);ctx.stroke();
+  }else if(id==="terror"){ /* skull-like mask with outward waves */
+    ctx.beginPath();ctx.arc(0,-1,5.4,0,7);ctx.globalAlpha=.35;ctx.fill();ctx.globalAlpha=1;ctx.stroke();
+    ctx.beginPath();ctx.arc(-2,-2,1,0,7);ctx.arc(2,-2,1,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(0,-1,9,2.3,.85,true);ctx.stroke();
   }
   ctx.restore();
 }
@@ -1606,6 +1638,41 @@ function castAbility(id){
     for(var wi=0;wi<G.enemies.length;wi++){var we=G.enemies[wi];
       if(dist(we,h)<260+we.r){var wa=angTo(h,we);we.knock={x:Math.cos(wa)*380,y:Math.sin(wa)*380};}}
     floatText(h.x,h.y-78,"WAR CRY","#ff5a4d");G.shake=Math.max(G.shake,7);burst(h.x,h.y,"#ff5a4d",24,240);
+  }else if(id==="meteor"){ /* EXPANSION 1: three impacts on the nearest foes, burning ground left behind */
+    var mt=G.enemies.slice().sort(function(a,b){return dist(a,h)-dist(b,h);}).slice(0,3),mi;
+    if(!mt.length)mt=[{x:h.x+Math.cos(h.face)*240,y:h.y+Math.sin(h.face)*240,r:20}];
+    for(mi=0;mi<mt.length;mi++){var mp={x:mt[mi].x,y:mt[mi].y};
+      G.fx.push({k:"ring",x:mp.x,y:mp.y,r:130,t:0,life:.5,col:"#ff6a2a"});G.fx.push({k:"ring",x:mp.x,y:mp.y,r:70,t:0,life:.3,col:"#ffe0a0"});
+      var ml=G.enemies.slice();
+      for(var mj=0;mj<ml.length&&STATE==="play";mj++){var me=ml[mj];
+        if(dist(me,mp)<130+me.r){me.burn=Math.max(me.burn||0,2.5);me.burnD=h.dmg*.45;dtypeFx(me,"fire");
+          hitEnemy(me,h.dmg*3.6*dtMult("fire",me)*(1+typeTal("fire")),"#ff6a2a","fire");}}
+      burst(mp.x,mp.y,"#ff6a2a",24,260);}
+    G.shake=Math.max(G.shake,10);
+  }else if(id==="chain"){ /* EXPANSION 1: lightning hops to the next nearest foe, 15% weaker each jump */
+    var cpos={x:h.x,y:h.y},chd=h.dmg*2.6,hit={},cn;
+    for(cn=0;cn<6&&STATE==="play";cn++){var ct=null,cbest=480;
+      for(var cj=0;cj<G.enemies.length;cj++){var ce2=G.enemies[cj];if(hit[cj]||ce2.dead)continue;var cdd=dist(ce2,cpos);if(cdd<cbest){cbest=cdd;ct=ce2;hit[cj]=1;}}
+      if(!ct)break;
+      G.fx.push({k:"slash",x:cpos.x,y:cpos.y,a:angTo(cpos,ct),r:Math.max(30,cbest),half:.06,t:0,life:.22,col:"#9ad7ff"});
+      var cx0=ct.x,cy0=ct.y;hitEnemy(ct,chd*dtMult("lightning",ct)*(1+typeTal("lightning")),"#9ad7ff","lightning");burst(cx0,cy0,"#9ad7ff",10,200);
+      cpos={x:cx0,y:cy0};chd*=.85;}
+    G.shake=Math.max(G.shake,4);
+  }else if(id==="smite"){ /* EXPANSION 1: cone of light, heals per foe struck (max 5) */
+    var sl=G.enemies.slice(),sn=0;
+    G.fx.push({k:"slash",x:h.x,y:h.y,a:h.face,r:230,half:.7,t:0,life:.35,col:"#fff1a8"});
+    for(var si3=0;si3<sl.length&&STATE==="play";si3++){var se=sl[si3];
+      var sda=Math.atan2(Math.sin(angTo(h,se)-h.face),Math.cos(angTo(h,se)-h.face));
+      if(Math.abs(sda)<.7&&dist(se,h)<250+se.r){sn++;hitEnemy(se,h.dmg*3.4,"#fff1a8");}}
+    if(sn>0){var sh=Math.min(5,sn)*Math.ceil(h.maxhp*.03);h.hp=Math.min(h.maxhp,h.hp+sh);floatText(h.x,h.y-70,"+"+sh+" HP","#fff1a8");}
+    G.shake=Math.max(G.shake,6);burst(h.x+Math.cos(h.face)*120,h.y+Math.sin(h.face)*120,"#fff1a8",20,220);
+  }else if(id==="terror"){ /* EXPANSION 1: knock back, heavy slow, shadow damage */
+    var tl=G.enemies.slice();
+    G.fx.push({k:"ring",x:h.x,y:h.y,r:280,t:0,life:.55,col:"#8a5cff"});G.fx.push({k:"ring",x:h.x,y:h.y,r:150,t:0,life:.35,col:"#d6c4ff"});
+    for(var ti=0;ti<tl.length&&STATE==="play";ti++){var te=tl[ti];
+      if(dist(te,h)<280+te.r){var ta2=angTo(h,te);te.knock={x:Math.cos(ta2)*620,y:Math.sin(ta2)*620};te.slow=Math.min(.85,(te.slow||0)+.7);te.slowT=3;
+        dtypeFx(te,"shadow");hitEnemy(te,h.dmg*1.8*dtMult("shadow",te)*(1+typeTal("shadow")),"#8a5cff","shadow");}}
+    G.eBullets.length=0;G.shake=Math.max(G.shake,8);burst(h.x,h.y,"#8a5cff",26,260);floatText(h.x,h.y-78,"TERROR","#8a5cff");
   }else if(id==="mend"){
     var heal=Math.ceil(h.maxhp*.3);h.hp=Math.min(h.maxhp,h.hp+heal);
     G.fx.push({k:"ring",x:h.x,y:h.y,r:90,t:0,life:.5,col:"#7ee787"});
@@ -6252,7 +6319,7 @@ function bigBtn(x,y,w,h,label,primary){
   ctx.fillText(label,x+w/2,y+h/2+1);ctx.textBaseline="alphabetic";
 }
 function hitBtn(x,y,w,h,p){return p.x>=x&&p.x<=x+w&&p.y>=y&&p.y<=y+h;}
-var SHOP={scroll:0,drag:null,max:0};
+var SHOP={scroll:0,drag:null,max:0,sel:null,tab:"all"};
 var SHOP_TOP=140,SHOP_ROW=128;
 /* LANDSCAPE FIX (Dec 6): the old module-level SHOP_VB()=H-100 froze H=900
    (its value at script load). In landscape H=720, wardrobe rows drew past the
@@ -6265,58 +6332,16 @@ function shopClamp(){
 }
 function drawShop(){
   if(LAND){drawShopLand();return;}
-  drawBackground();
-  shopClamp();
+  drawBackground();shopClampL();
   textPlate(40,46,W-80,90);
-  ctx.textAlign="center";ctx.fillStyle="#e8dff5";ctx.font="bold 34px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("WARDROBE",W/2,76);
-  ctx.font="16px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle="#ffd700";ctx.fillText("◉ "+fmt(SAVE.gold)+" gold",W/2-120,120);
-  ctx.fillStyle="#5ad2ff";ctx.fillText("◆ "+fmt(SAVE.gems)+" gems",W/2+120,120);if(PAYMENTS_ON&&!IOS_BUILD)bigBtn(W-190,60,130,34,"+ GEMS");
-  ctx.save();ctx.beginPath();ctx.rect(0,SHOP_TOP-6,W,SHOP_VB()-(SHOP_TOP-6));ctx.clip();
-  for(var i=0;i<SKINS.length;i++){
-    var s=SKINS[i],y=SHOP_TOP+i*SHOP_ROW-SHOP.scroll;
-    if(y+112<SHOP_TOP-10||y>SHOP_VB())continue;
-    var owned=SAVE.owned.indexOf(s.id)>=0,eq=SAVE.equipped===s.id;
-    panel(40,y,W-80,112);
-    if(s.gem>0||s.goldOnly){var tg2=ctx.createLinearGradient(40,y,W-40,y),tc2=s.goldOnly?"255,215,0":"90,210,255";tg2.addColorStop(0,"rgba("+tc2+",.17)");tg2.addColorStop(.55,"rgba("+tc2+",.05)");tg2.addColorStop(1,"rgba("+tc2+",0)");ctx.fillStyle=tg2;ctx.fillRect(40,y,W-80,112);}
-    if(eq){ctx.fillStyle="rgba(255,215,0,.07)";ctx.fillRect(40,y,W-80,112);}
-    // rarity frame: the pricier the skin, the brighter and thicker its border
-    ctx.strokeStyle=RARS[s.rar||0].c;ctx.lineWidth=1+(s.rar||0)*0.8;ctx.globalAlpha=.55+(s.rar||0)*0.1;
-    ctx.strokeRect(40.5,y+.5,W-81,111);ctx.globalAlpha=1;ctx.lineWidth=1;
-    drawHeroPreview(110,y+58,s,1.7);
-    ctx.textAlign="right";ctx.font="bold 11px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle=RARS[s.rar||0].c;
-    ctx.fillText(RARS[s.rar||0].n,W-52,y+18);ctx.textAlign="left";
-    if(eq){ctx.fillStyle="#ffd700";ctx.font="bold 11px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="right";ctx.fillText("● WEARING NOW",W-52,y+34);ctx.textAlign="left";}
-    else if(owned){ctx.fillStyle="#7aff9a";ctx.font="bold 11px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="right";ctx.fillText("OWNED",W-52,y+34);ctx.textAlign="left";}
-    ctx.fillStyle=s.accent;ctx.beginPath();ctx.arc(64,y+20,6,0,7);ctx.fill();
-    ctx.fillStyle=s.wingL;ctx.beginPath();ctx.arc(64,y+38,4,0,7);ctx.fill();
-    ctx.fillStyle=s.wingD;ctx.beginPath();ctx.arc(64,y+54,4,0,7);ctx.fill();
-    ctx.textAlign="left";if(s.gem>0||s.goldOnly){ctx.fillStyle=s.goldOnly?"#ffd700":"#5ad2ff";ctx.font="bold 10px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(s.goldOnly?"\u25c9 GOLD SKIN":"\u25c6 GEM SKIN",180,y+16);}
-    ctx.fillStyle="#e8dff5";ctx.font="bold 19px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(s.name,180,y+36);
-    /* v14 fix: fit desc+cost to the text column (max 459px measured at 14px):
-       clip the region AND truncate the string with an ellipsis so nothing ever
-       renders under the BUY/EQUIP button and no word is cut mid-letter. */
-    ctx.save();ctx.beginPath();ctx.rect(180,y+40,W-390,62);ctx.clip();
-    ctx.font="14px Nunito, 'Trebuchet MS', sans-serif";
-    var desc=s.desc,maxW=W-392;
-    while(ctx.measureText(desc).width>maxW&&desc.length>4)desc=desc.slice(0,-2);
-    if(desc!==s.desc)desc=desc.slice(0,-1).trim()+"…";
-    ctx.fillStyle="#b8a8d8";ctx.fillText(desc,180,y+58);
-    ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle="#8b7bb8";ctx.fillText(s.goldOnly?("GOLD ONLY · "+fmt(s.cost)+"g"):("Cost: "+fmt(s.cost)+"g + "+s.gem+"◆"),180,y+80);
-    ctx.restore();
-    var label=eq?"✓ EQUIPPED":(owned?"EQUIP":"BUY");
-    var can=owned||(SAVE.gold>=s.cost&&SAVE.gems>=s.gem);
-    ctx.fillStyle=eq?"#3a2a4d":(can?"#6d28d9":"#3a2a4d");
-    ctx.fillRect(W-200,y+62,140,36);ctx.strokeStyle=eq?"#ffd700":"#8b5cf6";ctx.lineWidth=2;ctx.strokeRect(W-200,y+62,140,36);
-    ctx.fillStyle="#fff";ctx.font="bold 15px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.fillText(label,W-130,y+85);
-  }
-  ctx.restore();
-  if(SHOP.max>0){var barH=(SHOP_VB()-SHOP_TOP)*((SHOP_VB()-SHOP_TOP)/(SHOP_VB()-SHOP_TOP+SHOP.max));
-    var barY=SHOP_TOP+(SHOP_VB()-SHOP_TOP-barH)*(SHOP.scroll/SHOP.max);
-    ctx.fillStyle="rgba(139,92,246,.7)";ctx.fillRect(W-14,barY,6,barH);}
-  bigBtn(W/2-140,H-84,280,56,"← BACK");
+  ctx.textAlign="center";ctx.fillStyle="#e8dff5";ctx.font="bold 34px Cinzel, Georgia, serif";ctx.fillText("WARDROBE",W/2,76);
+  ctx.font="16px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle="#ffd700";ctx.fillText("\u25c9 "+fmt(SAVE.gold)+" gold",W/2-120,120);
+  ctx.fillStyle="#5ad2ff";ctx.fillText("\u25c6 "+fmt(SAVE.gems)+" gems",W/2+120,120);if(PAYMENTS_ON&&!IOS_BUILD)bigBtn(W-190,60,130,34,"+ GEMS");
+  drawShopSplit();
+  bigBtn(W/2-140,H-84,280,56,"\u2190 BACK");
   if(SHOP.toast&&SHOP.toast.t>0){SHOP.toast.t-=1/60;ctx.globalAlpha=Math.min(1,SHOP.toast.t);
-    textPlate(W/2-200,H-150,400,40);ctx.fillStyle="#ffd700";ctx.font="bold 16px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";
-    ctx.fillText(SHOP.toast.txt,W/2,H-124);ctx.globalAlpha=1;}
+    textPlate(W/2-200,H-214,400,40);ctx.fillStyle="#ffd700";ctx.font="bold 16px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";
+    ctx.fillText(SHOP.toast.txt,W/2,H-188);ctx.globalAlpha=1;}
 }
 /* ---------- Gem shop: real-money gem packs ----------
    PAY.mode "test": tapping a pack grants the gems with NO charge (for development).
@@ -7035,50 +7060,120 @@ function segText(x,y,segs,align){var w=0,i;for(i=0;i<segs.length;i++)w+=ctx.meas
 function hdrCur(){ctx.font=UF(13,true);segText(W-30,8+TH()*0.62,[["\u25c9 "+fmt(SAVE.gold),"#ffd700"],["     \u25c6 "+fmt(SAVE.gems),"#5ad2ff"]],"right");}
 function hdrRight(txt,col){ctx.textAlign="right";ctx.fillStyle=col;ctx.font=UF(12.5,true);ctx.fillText(txt,W-16,8+TH()*0.62);}
 /* SHOP */
-function shopLay(){var th=TH();return {top:th+20,rowH:140,gap:10,bottom:H-8,bh:th-4};}
-function shopClampL(){var S=shopLay();SHOP.max=Math.max(0,SKINS.length*(S.rowH+S.gap)-(S.bottom-S.top)+4);SHOP.scroll=clamp(SHOP.scroll,0,SHOP.max);}
-function shopBtnRect(S,y){return {x:W-30-24-220,y:y+(S.rowH-S.bh)/2,w:220,h:S.bh};}
-function drawShopLand(){
-  var S=shopLay();drawBackground();shopClampL();
-  screenTitle("WARDROBE");drawBack("\u2190 BACK");
-  hdrCur();
-  ctx.save();ctx.beginPath();ctx.rect(0,S.top-6,W,S.bottom-S.top+6);ctx.clip();ctx.fillStyle="#06030d";ctx.fillRect(0,S.top-6,W,S.bottom-S.top+6);
-  for(var i=0;i<SKINS.length;i++){
-    var s=SKINS[i],y=S.top+i*(S.rowH+S.gap)-SHOP.scroll;
-    if(y+S.rowH<S.top-10||y>S.bottom)continue;
-    var owned=SAVE.owned.indexOf(s.id)>=0,eq=SAVE.equipped===s.id,rw=W-32-14,rc=RARS[s.rar||0].c;
-    rrect(16,y,rw,S.rowH,14);ctx.fillStyle=eq?"#28200c":"#0a0614";ctx.fill();skinCardTint(s,16,y,rw,S.rowH,14);
-    ctx.strokeStyle=rc;ctx.lineWidth=1.5+(s.rar||0)*0.6;rrect(16,y,rw,S.rowH,14);ctx.stroke();
-    ctx.save();rrect(18,y+2,150,S.rowH-4,12);ctx.clip();drawHeroPreview(95,y+S.rowH/2+9,s,1.3);ctx.restore();
-    var tx=184,tw=rw-220-tx-40;
-    ctx.textAlign="left";ctx.fillStyle="#f3edff";fitFont(s.name,16,true,tw);ctx.fillText(s.name,tx,y+36);
-    ctx.fillStyle=eq?"#ffd700":(owned?"#7aff9a":rc);ctx.font=UF(10.5,true);
-    var kindTag=s.goldOnly?"  \u00b7  GOLD SKIN":(s.gem>0?"  \u00b7  GEM SKIN":"");
-    ctx.fillText(RARS[s.rar||0].n+kindTag+(eq?"  \u00b7  WEARING NOW":(owned?"  \u00b7  OWNED":"")),tx,y+60);
-    ctx.fillStyle="#c4b8e0";ctx.font=UF(11.5,false);wrapText(s.desc,tx,y+86,tw,24);
-    ctx.font=UF(12,true);
-    segText(tx,y+S.rowH-18,s.goldOnly?[["GOLD ONLY \u00b7 ","#cbbdf0"],[fmt(s.cost)+" gold","#ffd700"]]:[["Cost  ","#cbbdf0"],[fmt(s.cost)+" gold","#ffd700"],["  +  ","#cbbdf0"],[s.gem+" gems","#5ad2ff"]],"left");
-    var b=shopBtnRect(S,y),can=owned||(SAVE.gold>=s.cost&&SAVE.gems>=s.gem);
-    mBtn(b.x,b.y,b.w,b.h,eq?"\u2713 WEARING":(owned?"EQUIP":"BUY"),{fill:eq?"#3a2a4d":(can?"#6d28d9":"#3a2a63"),stroke:eq?"#ffd700":"#a78bfa",col:"#fff",size:15});
+function shopTabW(S){return Math.floor((W-S.gx-19-18)/4);} /* GUTTER FIX: last tab ends at W-19 -> >=14px edge margin AND a 6px gutter before the scrollbar at W-13; shared by draw and tap */
+function shopLay(){var th=TH(),barBot=8+th,tabY=LAND?barBot+12:142,tabH=LAND?42:40,listTop=tabY+tabH+10,bottom=LAND?H-14:H-100,pw=clamp(Math.round(W*0.40),280,620),gx=pw+(LAND?46:24),availW=W-gx-14-6,cols=availW>=390?3:2,gw=Math.floor(availW/cols);gw=Math.min(gw,Math.floor((bottom-listTop)*0.72));return {tabY:tabY,tabH:tabH,listTop:listTop,bottom:bottom,pw:pw,gx:gx,cols:cols,gw:gw};} /* BACK-CLEARANCE FIX: tabs/panels start >=12px below the BACK row; portrait list bottom leaves 16px above the BACK button */
+function shopClampL(){var S=shopLay(),rows=Math.ceil(shopList().length/S.cols);SHOP.max=Math.max(0,rows*S.gw-(S.bottom-S.listTop)+24);SHOP.scroll=clamp(SHOP.scroll,0,SHOP.max);}
+function shopBtnRect(S){return {x:16+12,y:S.bottom-12-44,w:S.pw-24,h:44};} /* CLEARANCE FIX: >=12px inside the panel and above its bottom */
+function shopCardRect(S,i){var col=i%S.cols,row=(i-col)/S.cols;return {x:S.gx+col*S.gw+8,y:S.listTop+row*S.gw-SHOP.scroll,w:S.gw-16,h:S.gw-10};}
+function skinById(id){for(var i=0;i<SKINS.length;i++)if(SKINS[i].id===id)return SKINS[i];return null;}
+function shopList(){return SKINS.filter(function(s){var own=SAVE.owned.indexOf(s.id)>=0;return SHOP.tab==="all"||(SHOP.tab==="owned"&&own)||(SHOP.tab==="gold"&&s.goldOnly)||(SHOP.tab==="gem"&&s.gem>0);});}
+function ellipsisFit(txt,maxW){var t=String(txt);if(ctx.measureText(t).width<=maxW)return t;while(t.length>1&&ctx.measureText(t+"\u2026").width>maxW)t=t.slice(0,-1);return t+"\u2026";} /* fixed-size name truncation */
+function segTextC(cx,cy,segs,size){ctx.font=UF(size,true);var w=0,i;for(i=0;i<segs.length;i++)w+=ctx.measureText(segs[i][0]).width;var x=cx-w/2;ctx.textAlign="left";ctx.textBaseline="middle";for(i=0;i<segs.length;i++){ctx.fillStyle=segs[i][1];ctx.fillText(segs[i][0],x,cy);x+=ctx.measureText(segs[i][0]).width;}ctx.textBaseline="alphabetic";}
+function shopAct(s){if(!s)return;var owned=SAVE.owned.indexOf(s.id)>=0;
+  if(owned){if(SAVE.equipped!==s.id){SAVE.equipped=s.id;saveWrite();SFX.buy();SHOP.toast={txt:"Now wearing "+s.name,t:1.6};}}
+  else if(SAVE.gold>=s.cost&&SAVE.gems>=s.gem){SAVE.gold-=s.cost;SAVE.gems-=s.gem;SAVE.owned.push(s.id);SAVE.equipped=s.id;SHOP.sel=s.id;saveWrite();SFX.buy();SHOP.toast={txt:"Bought and equipped "+s.name,t:1.8};}
+  else{SFX.deny();SHOP.toast={txt:"Not enough gold or gems for "+s.name,t:1.6};}}
+var SHOP_TABS=[["all","ALL"],["owned","OWNED"],["gold","GOLD"],["gem","GEMS"]];
+function pillW(txt){ctx.font=UF(12,true);return ctx.measureText(txt).width+16;} /* pill width + padding helper */
+function drawShopSplit(){
+  var S=shopLay();shopClampL();
+  var list=shopList(),sel=skinById(SHOP.sel)||skinById(SAVE.equipped)||list[0]||SKINS[0];
+  var rc=RARS[sel.rar||0].c,own=SAVE.owned.indexOf(sel.id)>=0,eq=SAVE.equipped===sel.id,can=own||(SAVE.gold>=sel.cost&&SAVE.gems>=sel.gem);
+  /* LEFT (~40%): large live-animated hero preview on a rarity-tinted glowing pedestal.
+     OVERLAP FIX: name, rarity pill and description sit BELOW the pedestal, centre-aligned, >=8px gaps.
+     FIT FIX: renderAngel spans about -58..+20 units vertically and +/-38 across (wings), so the
+     sprite is scaled with those extents and top-anchored: no dead space, no cropped wings. */
+  var px=16,py=S.tabY,pw=S.pw,ph=S.bottom-py,pcx=px+pw/2,pulse=0.5+0.5*Math.sin(lobbyDrift*0.05);
+  var b=shopBtnRect(S); /* pulled ahead: the button anchors the bottom of the text block */
+  var nameY=b.y-96,pillTop=b.y-79,pillBot=pillTop+24,descY=pillBot+13; /* FONT-SIZE TRUTH: UF() renders at c/scale (19px -> ~35px at LAND scale), so the pill is 24 tall and gaps are measured from real glyph tops */
+  var pedY=nameY-46,pedW=pw*0.28,pedH=10,preTop=py+12,preBot=pedY-12; /* bottom incl. stroke ~nameY-34.5, name glyph top ~nameY-25 (scaled font): >=9px clear */
+  var scPre=Math.min((preBot-preTop)/78,(pw-40)/76),preCy=(preTop+preBot)/2;
+  rrect(px,py,pw,ph,16);ctx.fillStyle="rgba(8,5,17,.96)";ctx.fill();
+  var pg=ctx.createLinearGradient(px,py,px,py+ph);pg.addColorStop(0,hexA(rc,.13));pg.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=pg;rrect(px,py,pw,ph,16);ctx.fill();
+  ctx.save();var aura=ctx.createRadialGradient(pcx,preCy,20,pcx,preCy,pw*0.55);aura.addColorStop(0,hexA(rc,.16+.08*pulse));aura.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=aura;ctx.fillRect(px,py,pw,ph);
+  ctx.save();rrect(px+2,py+2,pw-4,ph-4,15);ctx.clip();drawHeroPreview(pcx,preBot-20*scPre,sel,scPre);ctx.restore();
+  /* pedestal BELOW the sprite feet (feet sit 2px above its top edge), >=18px clear of the name */
+  ctx.fillStyle=hexA(rc,.16+.10*pulse);ctx.beginPath();ctx.ellipse(pcx,pedY,pedW,pedH,0,0,7);ctx.fill();
+  ctx.strokeStyle=hexA(rc,.55);ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(pcx,pedY,pedW,pedH,0,0,7);ctx.stroke();ctx.lineWidth=1;ctx.restore();
+  ctx.strokeStyle=rc;ctx.lineWidth=2;rrect(px+1,py+1,pw-2,ph-2,15);ctx.stroke();ctx.lineWidth=1;
+  /* text block, all centre-aligned, brighter and larger (>=#c9c2dd) */
+  ctx.textAlign="center";ctx.fillStyle="#f3edff";ctx.font=UF(19,true);ctx.fillText(ellipsisFit(sel.name,pw-30),pcx,nameY);
+  ctx.font=UF(12,true);var pillTxt=RARS[sel.rar||0].n+(eq?"  \u00b7  WEARING NOW":(own?"  \u00b7  OWNED":"")),pwid2=pillW(pillTxt);
+  rrect(pcx-pwid2/2,pillTop,pwid2,24,12);ctx.fillStyle="rgba(26,18,44,.9)";ctx.fill();ctx.strokeStyle=rc;ctx.lineWidth=1;rrect(pcx-pwid2/2,pillTop,pwid2,24,12);ctx.stroke();ctx.lineWidth=1;
+  ctx.fillStyle="#d8d2ea";ctx.fillText(pillTxt,pcx,pillTop+17);
+  ctx.fillStyle="#c9c2dd";ctx.font=UF(11.5,false);wrapText(sel.desc,pcx,descY,pw-36,Math.max(14,Math.round(13.5/Math.max(.3,scale)))); /* line height tracks the scaled font, like wrapFit */
+  /* buy/equip button. DISABLED LOOK FIX: WEARING is a flat dark fill, muted gold check, no bright outline. */
+  rrect(b.x,b.y,b.w,b.h,12);ctx.fillStyle=eq?"#241a33":(own?"#14532d":(can?"#6d28d9":"#2a1530"));ctx.fill();
+  if(!eq){ctx.strokeStyle=own?"#7aff9a":(can?"#a78bfa":"#8a3a4a");ctx.lineWidth=2;rrect(b.x,b.y,b.w,b.h,12);ctx.stroke();}ctx.lineWidth=1;
+  var bl=eq?[["\u2713 WEARING","#b8a86a"]]:own?[["OWNED \u00b7 EQUIP","#ffffff"]]:sel.goldOnly?[["\u25c9 "+fmt(sel.cost)+" GOLD","#ffd700"]]:[["\u25c9 "+fmt(sel.cost),"#ffd700"],["   \u25c6 "+sel.gem,"#5ad2ff"]];
+  segTextC(b.x+b.w/2,b.y+b.h/2+1,bl,13);
+  /* TABS over the grid. OPACITY FIX: opaque band behind the tabs so background decor cannot peek around them. CONTRAST FIX: inactive tabs get a visible filled pill and text >=#d8d2ea. */
+  rrect(S.gx-8,S.tabY-6,W-2-(S.gx-8),S.tabH+12,12);ctx.fillStyle="#0a0614";ctx.fill();
+  var tw=shopTabW(S),ti;
+  for(ti=0;ti<4;ti++){var on=SHOP.tab===SHOP_TABS[ti][0];mBtn(S.gx+ti*(tw+6),S.tabY,tw,S.tabH,SHOP_TABS[ti][1],{fill:on?"#6d28d9":"#2b2140",stroke:on?"#ffd700":"#6a5a8a",col:on?"#fff":"#d8d2ea",size:11.5});}
+  /* RIGHT: scrollable grid of square skin cards, 3 across on wide screens */
+  var clipX=S.gx-8,clipW=W-8-clipX;
+  /* OPACITY FIX: opaque panel behind the whole grid so no background decor shows through the gutters */
+  rrect(clipX,S.listTop-6,W-2-clipX,S.bottom-S.listTop+6,12);ctx.fillStyle="#0a0614";ctx.fill(); /* to W-2: dark track under the scrollbar, no decor in the gutter */
+  ctx.save();ctx.beginPath();ctx.rect(clipX,S.listTop-6,clipW,S.bottom-S.listTop+6);ctx.clip();
+  for(var i=0;i<list.length;i++){
+    var s=list[i],c=shopCardRect(S,i);
+    if(c.y+c.h<S.listTop-12||c.y>S.bottom+12)continue;
+    var o2=SAVE.owned.indexOf(s.id)>=0,e2=SAVE.equipped===s.id,sd=SHOP.sel===s.id,c2=RARS[s.rar||0].c,ca2=o2||(SAVE.gold>=s.cost&&SAVE.gems>=s.gem);
+    rrect(c.x,c.y,c.w,c.h,14);ctx.fillStyle="#0a0614";ctx.fill();
+    var cg=ctx.createLinearGradient(c.x,c.y,c.x,c.y+c.h);cg.addColorStop(0,hexA(c2,.24));cg.addColorStop(1,hexA(c2,.04));ctx.fillStyle=cg;rrect(c.x,c.y,c.w,c.h,14);ctx.fill();
+    if(e2){ctx.fillStyle="rgba(255,215,0,.08)";rrect(c.x,c.y,c.w,c.h,14);ctx.fill();}
+    /* SPRITE FIX: hero fills ~65% of the card height (wings included); feet sit just above the name plate */
+    var plateH=24,npy=c.y+c.h-plateH-2,sc2=Math.min(c.h*0.65/78,(c.w-18)/76);
+    ctx.save();rrect(c.x+2,c.y+2,c.w-4,c.h-4,12);ctx.clip();drawHeroPreview(c.x+c.w/2,npy-8-20*sc2,s,sc2);ctx.restore();
+    ctx.strokeStyle=c2;ctx.lineWidth=sd?3:1.5+(s.rar||0)*0.4;rrect(c.x,c.y,c.w,c.h,14);ctx.stroke();
+    if(sd){ctx.strokeStyle=hexA(c2,.30+.18*Math.sin(lobbyDrift*.12));ctx.lineWidth=5;rrect(c.x-3,c.y-3,c.w+6,c.h+6,16);ctx.stroke();}
+    ctx.lineWidth=1;
+    /* NAME FIX: one fixed font size with ellipsis truncation; plate under the sprite, not over its feet */
+    ctx.fillStyle="rgba(6,3,13,.92)";rrect(c.x+4,npy,c.w-8,plateH-2,9);ctx.fill();
+    ctx.fillStyle="#f3edff";ctx.textAlign="center";ctx.font=UF(12,true);ctx.fillText(ellipsisFit(s.name,c.w-20),c.x+c.w/2,npy+plateH/2+1);ctx.textAlign="left";
+    ctx.font=UF(9.5,true);
+    /* ONE wearing indicator per card, padded so the border never clips it */
+    if(e2){ctx.fillStyle="rgba(6,3,13,.85)";rrect(c.x+5,c.y+5,54,15,7);ctx.fill();ctx.fillStyle="#ffd700";ctx.fillText("\u25cf WORN",c.x+10,c.y+16);}
+    else if(o2){ctx.fillStyle="rgba(6,3,13,.85)";rrect(c.x+5,c.y+5,50,15,7);ctx.fill();ctx.fillStyle="#7aff9a";ctx.fillText("OWNED",c.x+10,c.y+16);}
+    else{
+      /* PRICE FIX: every unowned card shows its price (gold coin or cyan gem); unaffordable = dimmed red. Red circle removed. */
+      var ptxt=s.goldOnly?"\u25c9 "+fmt(s.cost):(s.gem>0?"\u25c6 "+s.gem:"\u25c9 "+fmt(s.cost)),pc3=ca2?(s.goldOnly||s.gem<=0?"#ffd700":"#5ad2ff"):"#e0566a";
+      var plw2=ctx.measureText(ptxt).width+12;
+      ctx.fillStyle="rgba(6,3,13,.85)";rrect(c.x+c.w-6-plw2,c.y+5,plw2,15,7);ctx.fill();
+      ctx.fillStyle=pc3;ctx.fillText(ptxt,c.x+c.w-6-plw2+6,c.y+16);
+      /* RARITY PIP: small coloured pip row, top-left (free corner on unowned cards, clear of the sprite feet) */
+      for(var rp2=0;rp2<=(s.rar||0);rp2++){ctx.fillStyle=c2;ctx.beginPath();ctx.arc(c.x+11+rp2*8,c.y+13,2.6,0,7);ctx.fill();}
+    }
   }
+  /* BOTTOM FADE FIX: real gradient fade (~40px) over the clipped list bottom */
+  var fy2=S.bottom-40,fg2=ctx.createLinearGradient(0,fy2,0,S.bottom);fg2.addColorStop(0,"rgba(10,6,20,0)");fg2.addColorStop(1,"rgba(10,6,20,.96)");ctx.fillStyle=fg2;ctx.fillRect(clipX,fy2,clipW,40);
   ctx.restore();
-  if(SHOP.max>0){var vh=S.bottom-S.top,bh=vh*(vh/(vh+SHOP.max)),by=S.top+(vh-bh)*(SHOP.scroll/SHOP.max);
-    rrect(W-14,by,6,bh,3);ctx.fillStyle="rgba(167,139,250,.8)";ctx.fill();}
+  /* (old duplicate bottom fade removed: the fade now lives inside the list clip) */
+  if(SHOP.max>0){var vh=S.bottom-S.listTop,bh=vh*(vh/(vh+SHOP.max)),by=S.listTop+(vh-bh)*(SHOP.scroll/SHOP.max);rrect(W-13,by,6,bh,3);ctx.fillStyle="rgba(167,139,250,.8)";ctx.fill();}
+}
+function drawShopLand(){
+  drawBackground();
+  /* BACK-ROW FIX: opaque bar behind the BACK button so background decor never shows through it */
+  var _br=backRect();ctx.fillStyle="rgba(8,5,17,.97)";ctx.fillRect(0,0,W,_br.y+_br.h+16);screenTitle("WARDROBE");drawBack("\u2190 BACK");hdrCur();
+  drawShopSplit();
   if(SHOP.toast&&SHOP.toast.t>0){SHOP.toast.t-=1/60;ctx.globalAlpha=Math.min(1,SHOP.toast.t);
     textPlate(W/2-240,H-90,480,60);ctx.fillStyle="#ffd700";fitFont(SHOP.toast.txt,14,true,450);ctx.textAlign="center";ctx.fillText(SHOP.toast.txt,W/2,H-54);ctx.globalAlpha=1;}
 }
 function shopTapLand(p){
   if(backHit(p)){STATE="lobby";return;}
-  var S=shopLay();if(p.y<S.top||p.y>S.bottom)return;
-  for(var i=0;i<SKINS.length;i++){
-    var s=SKINS[i],y=S.top+i*(S.rowH+S.gap)-SHOP.scroll,b=shopBtnRect(S,y);
-    if(hitBtn(b.x-10,b.y-6,b.w+20,b.h+12,p)){
-      var owned=SAVE.owned.indexOf(s.id)>=0;
-      if(owned){if(SAVE.equipped!==s.id){SAVE.equipped=s.id;saveWrite();SFX.buy();SHOP.toast={txt:"Now wearing "+s.name,t:1.6};}}
-      else if(SAVE.gold>=s.cost&&SAVE.gems>=s.gem){SAVE.gold-=s.cost;SAVE.gems-=s.gem;SAVE.owned.push(s.id);SAVE.equipped=s.id;saveWrite();SFX.buy();SHOP.toast={txt:"Bought and equipped "+s.name,t:1.8};}
-      else{SFX.deny();SHOP.toast={txt:"Not enough gold or gems for "+s.name,t:1.6};}
-      return;}
-  }
+  shopTapSplit(p);
+}
+function shopTapSplit(p){
+  var S=shopLay(),tw=shopTabW(S),ti;
+  for(ti=0;ti<4;ti++)if(hitBtn(S.gx+ti*(tw+6),S.tabY,tw,S.tabH,p)){if(SHOP.tab!==SHOP_TABS[ti][0]){SHOP.tab=SHOP_TABS[ti][0];SHOP.scroll=0;}return;}
+  var b=shopBtnRect(S);
+  if(hitBtn(b.x-8,b.y-8,b.w+16,b.h+16,p)){shopAct(skinById(SHOP.sel)||skinById(SAVE.equipped));return;}
+  if(p.y<S.listTop-6||p.y>S.bottom)return;
+  var list=shopList();
+  for(var i=0;i<list.length;i++){var c=shopCardRect(S,i);
+    if(c.y>S.bottom+12)break;
+    if(hitBtn(c.x,c.y,c.w,c.h,p)){SHOP.sel=list[i].id;return;}}
 }
 /* SKILL TREE */
 function talLay(){var th=TH(),tabY=th+14,tabH=th-4,top=tabY+tabH+12,n=Math.max(1,talRows().length),pitch=Math.floor((H-8-top)/n);
@@ -7587,7 +7682,7 @@ window.addEventListener("mousemove",function(e){
 window.addEventListener("mouseup",function(){if(G&&STATE==="play"){G.mouse.down=false;if(G.joy.id==="mouse"){G.joy.active=false;G.joy.dx=0;G.joy.dy=0;}}});
 cv.addEventListener("contextmenu",function(e){e.preventDefault();});
 /* Shop scrolling: drag (mouse/touch) and mouse wheel */
-function shopDragStart(p){if(STATE==="shop")SHOP.drag={y:p.y,start:SHOP.scroll,moved:false};}
+function shopDragStart(p){if(STATE==="shop")SHOP.drag={y:p.y,start:SHOP.scroll,moved:false,tapped:false};}
 function shopDragMove(p){
   if(STATE!=="shop"||!SHOP.drag)return;
   var dy=p.y-SHOP.drag.y;if(Math.abs(dy)>6)SHOP.drag.moved=true;
@@ -7605,7 +7700,7 @@ cv.addEventListener("wheel",function(e){ /* BATCH 3 (B7): wheel scrolls the achi
 window.addEventListener("mouseup",shopDragEnd);
 window.addEventListener("mouseup",achDragEnd); /* BATCH 3 (B7) */
 cv.addEventListener("touchend",function(e){
-  if(LAND&&STATE==="shop"&&SHOP.drag&&!SHOP.drag.moved&&e.changedTouches&&e.changedTouches[0])shopTapLand(toLogical(e.changedTouches[0]));
+  if(LAND&&STATE==="shop"&&SHOP.drag&&!SHOP.drag.moved&&!SHOP.drag.tapped&&e.changedTouches&&e.changedTouches[0])shopTapLand(toLogical(e.changedTouches[0])); /* WARDROBE PASS 3: touchstart handleTap may have consumed the tap already */
   shopDragEnd();
 });
 window.addEventListener("keydown",function(e){
@@ -7763,21 +7858,10 @@ function handleTap(p){
   }else if(STATE==="craft"){craftTap(p);return; /* BATCH 2: the bench */
   }else if(STATE==="talents"){handleTalentTap(p);
   }else if(STATE==="gemshop"){gemShopTap(p);
-  }else if(STATE==="shop"){if(LAND){if(backHit(p))STATE="lobby";return;} /* phone: item taps fire on finger-up so scrolling never buys */
-    if(PAYMENTS_ON&&!IOS_BUILD&&hitBtn(W-190,60,130,34,p)){STATE="gemshop";return;}
+  }else if(STATE==="shop"){ /* WARDROBE PASS 3 (Dec 19): split layout — portrait taps share the grid handler */
     if(hitBtn(W/2-140,H-84,280,56,p)){STATE="lobby";return;}
-    for(var i=0;i<SKINS.length;i++){
-      var s=SKINS[i],y=SHOP_TOP+i*SHOP_ROW-SHOP.scroll;
-      if(p.y<SHOP_TOP||p.y>SHOP_VB())break;
-      if(hitBtn(W-200,y+62,140,36,p)){
-        var owned=SAVE.owned.indexOf(s.id)>=0;
-        if(owned){if(SAVE.equipped!==s.id){SAVE.equipped=s.id;saveWrite();SFX.buy();SHOP.toast={txt:"Now wearing "+s.name,t:1.6};}}
-        else if(SAVE.gold>=s.cost&&SAVE.gems>=s.gem){
-          SAVE.gold-=s.cost;SAVE.gems-=s.gem;SAVE.owned.push(s.id);SAVE.equipped=s.id;saveWrite();SFX.buy();SHOP.toast={txt:"Bought and equipped "+s.name,t:1.8};
-        }else SFX.deny();
-        return;
-      }
-    }
+    if(PAYMENTS_ON&&!IOS_BUILD&&hitBtn(W-190,60,130,34,p)){STATE="gemshop";return;}
+    if(SHOP.drag)SHOP.drag.tapped=true;shopTapSplit(p);return; /* WARDROBE PASS 3: mark drag consumed so touchend never re-fires */
   }else if(STATE==="help"){
     if(LAND){if(backHit(p))STATE="lobby";return;}
     if(hitBtn(W/2-140,H-90,280,56,p))STATE="lobby";
