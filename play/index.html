@@ -550,6 +550,48 @@ function propAt(x,y,r){
     if(dist(pr,{x:x,y:y})<pr.r+(r||4))return i;}
   return -1;
 }
+/* PROPS FIX (Dec 19): props were rolled but never drawn or hit, so "Smash 6 props" could not finish.
+   They now draw as hand-made barrels, urns and crates, break from bolts, melee swings and by walking
+   into them, and drop gold through smashProp. */
+function drawProps(){
+  if(!G||!G.props)return;
+  var cx0=G.cam.x-60,cy0=G.cam.y-60,cx1=G.cam.x+W+60,cy1=G.cam.y+H+60;
+  for(var i=0;i<G.props.length;i++){var pr=G.props[i];if(pr.dead)continue;
+    if(pr.x<cx0||pr.x>cx1||pr.y<cy0||pr.y>cy1)continue;
+    var x=pr.x,y=pr.y,r=pr.r;
+    ctx.fillStyle="rgba(0,0,0,.38)";ctx.beginPath();ctx.ellipse(x,y+r*.8,r*1.05,r*.42,0,0,7);ctx.fill();
+    ctx.save();ctx.translate(x,y);
+    if(pr.kind==="barrel"){
+      var bg=ctx.createLinearGradient(-r,0,r,0);bg.addColorStop(0,"#4a3018");bg.addColorStop(.45,"#9a6c3c");bg.addColorStop(1,"#3a2410");
+      ctx.fillStyle=bg;ctx.beginPath();ctx.moveTo(-r*.8,-r);ctx.quadraticCurveTo(-r*1.15,0,-r*.8,r*.85);ctx.lineTo(r*.8,r*.85);ctx.quadraticCurveTo(r*1.15,0,r*.8,-r);ctx.closePath();ctx.fill();
+      ctx.strokeStyle="#2a2630";ctx.lineWidth=2.2;
+      ctx.beginPath();ctx.moveTo(-r*1.02,-r*.45);ctx.lineTo(r*1.02,-r*.45);ctx.moveTo(-r*1.02,r*.4);ctx.lineTo(r*1.02,r*.4);ctx.stroke();
+      ctx.fillStyle="#6a4a28";ctx.beginPath();ctx.ellipse(0,-r,r*.8,r*.3,0,0,7);ctx.fill();
+      ctx.strokeStyle="rgba(10,4,16,.85)";ctx.lineWidth=1.6;ctx.stroke();
+    }else if(pr.kind==="urn"){
+      var ug=ctx.createRadialGradient(-r*.3,-r*.2,r*.1,0,0,r*1.2);ug.addColorStop(0,"#c8d2e8");ug.addColorStop(1,"#4a5470");
+      ctx.fillStyle=ug;ctx.beginPath();ctx.moveTo(-r*.45,-r);ctx.quadraticCurveTo(-r*1.2,-r*.2,-r*.5,r*.85);ctx.lineTo(r*.5,r*.85);ctx.quadraticCurveTo(r*1.2,-r*.2,r*.45,-r);ctx.closePath();ctx.fill();
+      ctx.strokeStyle="rgba(10,4,16,.85)";ctx.lineWidth=1.8;ctx.stroke();
+      ctx.strokeStyle="#ffd24a";ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(-r*.8,-r*.1);ctx.quadraticCurveTo(0,r*.15,r*.8,-r*.1);ctx.stroke();
+      ctx.fillStyle="#2a2f45";ctx.beginPath();ctx.ellipse(0,-r,r*.5,r*.2,0,0,7);ctx.fill();
+    }else{
+      ctx.fillStyle="#7a5a30";ctx.fillRect(-r,-r*.85,r*2,r*1.75);
+      ctx.fillStyle="rgba(255,235,190,.18)";ctx.fillRect(-r,-r*.85,r*2,3);
+      ctx.strokeStyle="#3a2814";ctx.lineWidth=2;ctx.strokeRect(-r,-r*.85,r*2,r*1.75);
+      ctx.beginPath();ctx.moveTo(-r,-r*.85);ctx.lineTo(r,r*.9);ctx.moveTo(r,-r*.85);ctx.lineTo(-r,r*.9);ctx.stroke();
+      ctx.fillStyle="#c9a24a";ctx.fillRect(-2,-2,4,4);
+    }
+    ctx.restore();
+  }
+}
+function smashPropsInArc(x,y,a,half,reach){ /* melee and strike swings break nearby props */
+  if(!G||!G.props)return;
+  for(var i=0;i<G.props.length;i++){var pr=G.props[i];if(pr.dead)continue;
+    var d=Math.sqrt((pr.x-x)*(pr.x-x)+(pr.y-y)*(pr.y-y));
+    if(d>reach+pr.r)continue;
+    var da=Math.atan2(Math.sin(Math.atan2(pr.y-y,pr.x-x)-a),Math.cos(Math.atan2(pr.y-y,pr.x-x)-a));
+    if(Math.abs(da)<half+.35||d<pr.r+30)smashProp(pr);}
+}
 /* ---------- LEVEL DIVERSITY: every gate rolls a layout, hazard and modifier ---------- */
 /* WALL LAYOUTS: interior structure per gate. Rect walls {x,y,w,h} in world coords.
    Each variant reads differently and forces different fight paths; spawn (1200,900) stays clear. */
@@ -1187,7 +1229,7 @@ function newGame(){sanitizeLoadout(); /* BATCH 4 FIX: pick the loadout of the ch
       cd:0,ifr:0,dashT:0,dashCd:0,hurtT:0,face:0,walkT:0,weapon:null,armorItem:null,klass:klassNow(),
       base:{dmg:14,rate:2.6,crit:.05,maxhp:100,armor:0,regen:0,speed:235,magnet:70}},
     enemies:[],bullets:[],eBullets:[],shards:[],gems:[],loot:[],parts:[],floats:[],
-    spawnT:0,spawnAcc:0,bossSpawned:false,bossDefeated:false,goldRun:0,gemRun:0,kills:0,
+    spawnT:0,spawnAcc:0,bossSpawned:false,bossDefeated:false,goldRun:0,gemRun:0,kills:0,corpses:[],
     descent:null,portal:null,startedPrep:false,potCharge:0,potCd:0,shardPend:0,purseGiven:false,
     joy:{active:false,id:null,bx:0,by:0,jx:0,jy:0,dx:0,dy:0},
     fireTouch:false,dashBtn:{x:622,y:748,r:48*UIK,active:false},
@@ -2265,6 +2307,9 @@ function killEnemy(e){
     burst(e.x,e.y,dcol,dn,e.type==="bomber"?300:190);
     for(var dp=0;dp<Math.min(6,dn>>1);dp++)G.parts.push({x:e.x,y:e.y,vx:rand(-60,60),vy:-rand(60,180),life:rand(.4,.7),col:dcol,up:1});
   }
+  /* GFX PASS 1 (A): death corpse — the body dissolves on the floor for ~0.45s */
+  if(!e.boss){if(G.corpses.length>=24)G.corpses.shift();
+    G.corpses.push({x:e.x,y:e.y,type:e.type,t:0,life:.45,r:e.r,col:EN_COL[e.type]||"#c4b5fd"});}
   floatText(e.x,e.y-16,"+"+g+"g","#ffd700");
   // XP shards split for magnet feel
   var n=e.boss?8:Math.max(1,Math.ceil(e.xp/5));
@@ -2279,7 +2324,10 @@ function killEnemy(e){
        at the kill site; walking into it opens PREP (see beginDescent). */
     G.bossDefeated=true;G.bossSpawned=false;
     G.killTarget=G.kills+60+G.act*12;
-    G.portal={x:clamp(e.x,120,AW-120),y:clamp(e.y,120,AH-120),t:0};
+    /* Dec 19: the portal rises ~200px from the kill spot (toward the room centre) so the loot pile never overlaps it */
+    {var pdx=ACX-e.x,pdy=ACY-e.y,pdl=Math.sqrt(pdx*pdx+pdy*pdy)||1;
+     if(pdl<260){pdx=1;pdy=0;pdl=1;}
+     G.portal={x:clamp(e.x+pdx/pdl*200,120,AW-120),y:clamp(e.y+pdy/pdl*200,120,AH-120),t:0,armed:false};}
     G.storyIdx=G.act;
     G.eBullets.length=0;G.ships=[];
     SAVE.gatesSealed=(SAVE.gatesSealed||0)+1;saveWrite();
@@ -2287,7 +2335,7 @@ function killEnemy(e){
     achCheck("depth",G.act); /* deepest gate reached this run */
     questBossSeal();
     saveCheckpoint();
-    G.banner="GATE "+G.act+" SEALED — STEP THROUGH THE PORTAL";G.bannerT=3;
+    G.banner="GATE "+G.act+" SEALED — LOOT, THEN ENTER THE PORTAL";G.bannerT=3.5;
     SFX.level();
   }else{
     if(Math.random()<0.0004*(1+tal("gemfind")))G.gems.push({x:e.x,y:e.y,v:1}); /* skin gems: was 0.4% (Dec 12), originally 6% */
@@ -2459,6 +2507,7 @@ function meleeSwing(){
     }
   }
   if(hits>0)G.shake=Math.max(G.shake,4);
+  smashPropsInArc(h.x,h.y,a,arc,reach); /* PROPS FIX: a sweep breaks props too */
   h.face=a;h.kick=1;h.swingT=.18;
   SFX.shoot();
   burst(h.x+Math.cos(a)*reach*.7,h.y+Math.sin(a)*reach*.7,dtCol(dt2),6,180);
@@ -2517,6 +2566,8 @@ function update(dt){
   if(!G||G.paused)return;
   if(G.parts.length>MAXPARTS)G.parts.splice(0,G.parts.length-MAXPARTS); /* LEAD FIX: cap at the very top so it holds in every state (level-up screens return early below) */
   G.t+=dt;G.shake=Math.max(0,G.shake-dt*30);G.flash=Math.max(0,G.flash-dt*2);
+  /* GFX PASS 1 (A): corpses age with the run clock in the update loop */
+  if(G.corpses)for(var ci=G.corpses.length-1;ci>=0;ci--){var cc=G.corpses[ci];cc.t+=dt;if(cc.t>=cc.life)G.corpses.splice(ci,1);}
   if(G.bannerT>0)G.bannerT-=dt;
   questGoldPoll();
   var h=G.hero;
@@ -2560,6 +2611,12 @@ function update(dt){
     if(ml>.1&&Math.floor(h.walkT*3)!==Math.floor((h.walkT-ml*dt)*3)){G.parts.push({x:h.x-mx*10,y:h.y-my*10+8,vx:rand(-12,12),vy:rand(-8,4),life:.35,col:"rgba(180,170,200,.7)"});}
   }
   h.x=clamp(h.x,52,AW-52);h.y=clamp(h.y,52,AH-52); /* B4 (E6): bigger room */
+  {var pw=propAt(h.x,h.y,h.r+4);if(pw>=0)smashProp(G.props[pw]);} /* PROPS FIX: walking into a prop breaks it */
+  /* PORTAL (Dec 19): the portal stays open after the Warden falls. The hero roams and loots freely;
+     walking into it opens PREP. It arms once the hero has stepped away, so it never fires on the kill spot. */
+  if(G.portal&&!descentLocks()){var pp=G.portal,pd=dist(h,pp);
+    if(pd>110)pp.armed=true;
+    if(pp.armed&&pd<38){beginDescent();return;}}
   /* interior walls block the hero (slide, not stick) */
   if(wallHit(h.x,h.y,h.r)){ if(!wallHit(h.x-6,h.y,h.r))h.x-=140*dt; else if(!wallHit(h.x+6,h.y,h.r))h.x+=140*dt; else if(!wallHit(h.x,h.y-6,h.r))h.y-=140*dt; else h.y+=140*dt; }
   G.cam.x=h.x-W/2;G.cam.y=h.y-H/2; /* CORNER FIX: no clamp, the hero stays screen-centre where no HUD panel reaches */
@@ -2600,6 +2657,12 @@ function update(dt){
   /* --- enemies --- */
   for(var i=G.enemies.length-1;i>=0;i--){
     var e=G.enemies[i];e.hitT=Math.max(0,e.hitT-dt);if(e.squashT)e.squashT=Math.max(0,e.squashT-dt);e.wob+=dt*4;
+    /* GFX PASS 1 (A): walk cycle phase — driven by actual movement speed */
+    var _spd=Math.sqrt((e.vx||0)*(e.vx||0)+(e.vy||0)*(e.vy||0));
+    e.ph=(e.ph||0)+dt*(2.2+Math.min(6,_spd/28));
+    /* GFX PASS 1 (A): walk cycle phase — driven by actual movement speed */
+    var spd=Math.sqrt((e.vx||0)*(e.vx||0)+(e.vy||0)*(e.vy||0));
+    e.ph=(e.ph||0)+dt*(2.2+Math.min(6,spd/28));
     /* BATCH 4 (B2): damage-type statuses — burn ticks twice, frost slows movement */
     if(e.burn>0){e.burn-=dt;e.burnT=(e.burnT||0)+dt;
       if(G.parts.length<MAXPARTS&&Math.random()<dt*6)G.parts.push({x:e.x+rand(-8,8),y:e.y-rand(0,12),vx:rand(-10,10),vy:-rand(30,60),life:.4,col:"#ff8a3a"});
@@ -2706,6 +2769,7 @@ function update(dt){
     var bl=G.bullets[b];bl.x+=bl.vx*dt;bl.y+=bl.vy*dt;bl.life-=dt;
     if(bl.life<=0){G.bullets.splice(b,1);continue;}
     if(wallHit(bl.x,bl.y,3)){G.bullets.splice(b,1);continue;}
+    {var pi0=propAt(bl.x,bl.y,6);if(pi0>=0){smashProp(G.props[pi0]);if(bl.pierce>0)bl.pierce--;else{G.bullets.splice(b,1);continue;}}} /* PROPS FIX: bolts break props */
     for(var j=G.enemies.length-1;j>=0;j--){
       var en=G.enemies[j];
       if(bl.hit.has(en))continue;
@@ -3264,8 +3328,10 @@ function softVignette(){
   rg.addColorStop(0,"rgba(0,0,0,0)");rg.addColorStop(1,"rgba(3,1,10,.52)");
   g.fillStyle=rg;g.fillRect(0,0,W,H);SOFTV=c;SOFTVK=k;return c;
 }
-var EN_COL={husk:"#ffd700",skitter:"#ff7ab0",brute:"#ff5a3a",wisp:"#7ee0ff",shieldbearer:"#9aa6c8",bomber:"#ff8a3a",hexer:"#c46bff",spitter:"#5affb0",
- charger:"#ffb14d",summoner:"#7aff9a",sentinel:"#9fc4ff",weeper:"#cfe8ff",widow:"#ff4d6a",colossus:"#ffb060"};
+/* GFX A rev2: EN_COL toned to the dark-fantasy palette (auras, death bursts,
+   corpses); the bright emissive accent now lives in EN_EYE only. */
+var EN_COL={husk:"#c8a850",skitter:"#a85a78",brute:"#b04830",wisp:"#6cb8d8",shieldbearer:"#8892ac",bomber:"#b06030",hexer:"#8a4fbf",spitter:"#3fae7c",
+ charger:"#c08a3e",summoner:"#4f9a6a",sentinel:"#7f9ac0",weeper:"#a8c4dc",widow:"#b03848",colossus:"#c08048"};
 var EN_EYE={husk:"#ffd700",skitter:"#ffffff",brute:"#ff3b3b",wisp:"#ffffff",shieldbearer:"#ffd700",bomber:"#ffe08a",hexer:"#ffffff",spitter:"#b8ffe0",
  charger:"#fff1c0",summoner:"#b8ffd0",sentinel:"#e6f2ff",weeper:"#ffffff",widow:"#ff8095",colossus:"#ffd9a0"};
 function carpetWeave(f,x,y,w,h,vert){
@@ -3958,7 +4024,7 @@ function drawPortal(p){
   /* hint label */
   ctx.textAlign="center";ctx.font="bold 12px Nunito, 'Trebuchet MS', sans-serif";
   ctx.fillStyle="#bfe8ff";
-  ctx.fillText("PREP AHEAD — step through",p.x,p.y-332);
+  ctx.fillText("NEXT GATE — walk in when ready",p.x,p.y-332);
 }
 function drawHero(){
   var h=G.hero,s=skinById(SAVE.equipped);
@@ -4675,8 +4741,95 @@ function drawWarps(){
   }
   ctx.globalAlpha=1;
 }
+/* ============================================================
+   GFX PASS 1 (A) — enemy redraw (Dec 19)
+   Painterly dark-fantasy treatment shared by all 14 types:
+   - layered body: gradient lit from top-left, rim light on the
+     opposite edge, 2px dark outline;
+   - type parts: horns, plates, hoods, legs, claws, runes;
+   - animated eyes (flicker via G.t), walk bob + limb swing driven
+     by e.ph (movement-speed phase, ticked in update());
+   - attack wind-up: leans back, brightens and scales up while the
+     type's existing telegraph runs; hit flash + squash already exist.
+   Bodies are drawn from one helper; per-type detail stays in the
+   branches below. Radius/hitbox/timing untouched.
+   ============================================================ */
+function enParts(e,tt){
+  /* returns common animation factors for the current enemy */
+  var ph=e.ph||0;
+  var bob=Math.sin(ph*2)*e.r*.08;
+  var step=Math.sin(ph*2);
+  return {ph:ph,bob:bob,step:step};
+}
+function enGrad(e,x,y,r,c0,c1){
+  var g=ctx.createLinearGradient(x-r*.5,y-r*.6,x+r*.5,y+r*.6);
+  g.addColorStop(0,c0);g.addColorStop(1,c1);return g;
+}
+function enRim(r,col,a){
+  ctx.strokeStyle=col;ctx.lineWidth=2;
+  ctx.beginPath();ctx.arc(0,0,r+1,Math.PI*.8,Math.PI*1.8);ctx.stroke();
+}
+function enEyes(r,sep,y,h,col,tt){
+  var fl=.7+.3*Math.sin(tt*17+r); /* flicker */
+  glow(0,y,sep*1.4,col,.35*fl);
+  ctx.fillStyle=col;ctx.shadowColor=col;ctx.shadowBlur=6*fl;
+  ctx.fillRect(-sep-h/2,y-h/2,h,h);ctx.fillRect(sep-h/2,y-h/2,h,h);
+  ctx.shadowBlur=0;
+}
+function enLegs(e,r,ph,sw,ly,col){
+  /* two little legs swinging with the walk phase */
+  ctx.strokeStyle=col;ctx.lineWidth=2.6;ctx.lineCap="round";
+  for(var s=-1;s<=1;s+=2){
+    var a=Math.sin(ph*2+(s>0?0:Math.PI))*sw;
+    ctx.beginPath();ctx.moveTo(s*r*.4,ly);ctx.lineTo(s*r*.4+Math.cos(a)*r*.34,ly+Math.abs(Math.sin(a))*-2+r*.5);ctx.stroke();
+  }
+}
+function enHorns(e,r,col){
+  ctx.strokeStyle=col;ctx.lineWidth=2.6;ctx.lineCap="round";
+  ctx.beginPath();ctx.moveTo(-r*.55,-r*.62);ctx.quadraticCurveTo(-r*.95,-r*1.05,-r*.72,-r*1.3);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(r*.55,-r*.62);ctx.quadraticCurveTo(r*.95,-r*1.05,r*.72,-r*1.3);ctx.stroke();
+}
+function enWindup(e){
+  /* attack telegraph wind-up: lean back + brighten + scale; returns 0..1 */
+  var w=0;
+  if(e.dash&&e.dash.t<0.55)w=Math.max(w,1-e.dash.t/0.55);
+  if(e.chan)w=Math.max(w,e.chan.t/1.0);
+  if(e.lock)w=Math.max(w,e.lock.t/0.9);
+  if(e.slam&&e.slam.t<0.8)w=Math.max(w,e.slam.t/0.8);
+  if(e.fuse>0)w=Math.max(w,Math.min(1,e.fuse/1.1));
+  if(w>0){ctx.translate(0,w*e.r*.12);ctx.scale(1+w*.08,1+w*.08);
+    ctx.globalAlpha=Math.min(1,ctx.globalAlpha+w*.15);}
+  return w;
+}
+function drawCorpses(){
+  if(!G.corpses||!G.corpses.length)return;
+  for(var i=G.corpses.length-1;i>=0;i--){
+    var c=G.corpses[i];
+    var k=Math.min(1,c.t/c.life);
+    ctx.save();ctx.translate(c.x,c.y);
+    /* scorch decal on the floor: fades slower than the body */
+    ctx.globalAlpha=(1-k)*.5;
+    ctx.fillStyle="rgba(10,6,18,1)";
+    ctx.beginPath();ctx.ellipse(0,c.r*.55,c.r*(1.25-k*.3),c.r*(.5-k*.12),0,0,7);ctx.fill();
+    ctx.globalAlpha=(1-k)*.85;
+    /* dissolving body: shrinks and sinks as it breaks apart */
+    var sh=1-k*.65;
+    ctx.fillStyle=c.col;
+    ctx.beginPath();ctx.ellipse(0,c.r*.2+k*c.r*.3,c.r*sh,c.r*.7*sh,0,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.8)";ctx.lineWidth=2;ctx.stroke();
+    /* ember shards rising off the corpse */
+    if(!LOWFX){var ns=3;
+      for(var s=0;s<ns;s++){var sa=(c.t*7+s*2.1)%1;
+        ctx.globalAlpha=(1-sa)*(1-k)*.8;
+        ctx.fillStyle=s%2?"#ffb14d":"#ffd9a0";
+        ctx.beginPath();ctx.arc(Math.sin((s*3.7+c.t*3))*c.r*.8,-sa*c.r*2.4,1.6+1.2*(1-sa),0,7);ctx.fill();}}
+    ctx.restore();
+  }
+  ctx.globalAlpha=1;
+}
 function drawEnemy(e){
   ctx.save();ctx.translate(e.x,e.y);
+  var tt=G.t; /* GFX A: shared time base for flicker/animation */
   if(e.warp>0){ctx.globalAlpha=Math.max(0.15,1-e.warp);e.warp=Math.max(0,e.warp-0.02);
     /* warp ring: a portal blooms where the foe materialises */
     ctx.strokeStyle="#5ad2ff";ctx.lineWidth=2.5;ctx.globalAlpha=e.warp*.9;
@@ -4685,122 +4838,565 @@ function drawEnemy(e){
   if(e.type!=="boss")ctx.scale(1.15,1.15);
   /* BATCH 5 (S1): impact squash — pop wide and flat for a blink after a hit */
   if(e.squashT>0){var sq=e.squashT/.12;ctx.translate(0,e.r*.15*sq);ctx.scale(1+.16*sq,1-.16*sq);}
-  var aurA=e.type==="boss"?.55:.30,aurC=e.type==="boss"?"#ff5a5a":(EN_COL[e.type]||"#ff7ab0");
+  var aurA=e.type==="boss"?.45:.20,aurC=e.type==="boss"?"#c25a5a":(EN_COL[e.type]||"#a088b8");
   if(G.enemies.length<26||e.type==="boss")glow(0,0,e.r*(e.type==="boss"?2.6:2.1),aurC,aurA*(.85+.15*Math.sin((G?G.t:0)*4+e.x)));
   ctx.fillStyle="rgba(0,0,0,.5)";ctx.beginPath();ctx.ellipse(0,e.r*.85,e.r*1.0,e.r*.38,0,0,7);ctx.fill();
-  ctx.strokeStyle=hexA(aurC,.8);ctx.lineWidth=2.4;ctx.beginPath();ctx.ellipse(0,e.r*.85,e.r*1.25,e.r*.5,0,0,7);ctx.stroke();
+  /* GFX A rev2: the neon ring is gone - a thin contact shadow ring tinted from
+     the level theme (bosses keep a stronger ring). */
+  var trm=(levelTheme().tint[3]||"rgba(170,160,210,.12)").match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  ctx.strokeStyle="rgba("+(trm?trm[1]+","+trm[2]+","+trm[3]:"170,160,210")+","+(e.type==="boss"?.5:.35)+")";
+  ctx.lineWidth=e.type==="boss"?2.2:1.3;
+  ctx.beginPath();ctx.ellipse(0,e.r*.85,e.r*1.12,e.r*.44,0,0,7);ctx.stroke();
   var flash=e.hitT>0;
   if(e.type==="boss"){
+    /* GFX A: bosses keep their body art; added outline glow for the dark-fantasy read */
+    var bgc2=e.bcol||"#ff5a5a";
+    if(!LOWFX)glow(0,0,e.r*1.6,bgc2,.22+.1*Math.sin((G?G.t:0)*5));
     drawBossBody(e,flash);
   }else if(e.type==="husk"){
-    ctx.fillStyle=flash?"#fff":"#4a3a5f";
-    ctx.beginPath();ctx.arc(0,0,e.r,0,7);ctx.fill();
-    ctx.fillStyle="#8b7bb8";ctx.beginPath();ctx.arc(0,-e.r*.3,e.r*.55,0,7);ctx.fill();
-    ctx.fillStyle="#ffd700";ctx.fillRect(-8,-4,5,4);ctx.fillRect(3,-4,5,4);
+    /* GFX A rev2: hunched hooded thrall — drawn at 1.25x so it reads on screen;
+       reaching arms toward the hero (horizontal flip), tattered hem, dark face
+       recess under a pointed hood, pale rim so it lifts off dark floors. */
+    var P=enParts(e,tt);ctx.translate(0,P.bob*.5);
+    ctx.save();ctx.scale(1.25,1.25);
+    if(G.hero.x<e.x)ctx.scale(-1,1);
+    /* reaching arms with grasping claws, swinging with the gait */
+    ctx.strokeStyle=flash?"#fff":"#4a3a5e";ctx.lineWidth=e.r*.2;ctx.lineCap="round";
+    for(var s2=-1;s2<=1;s2+=2){
+      var ra2=Math.sin(P.ph*2+(s2>0?0:2.2))*.25;
+      ctx.beginPath();ctx.moveTo(s2*e.r*.3,-e.r*.2);
+      ctx.quadraticCurveTo(s2*e.r*.6,-e.r*.45+ra2*e.r*.2,e.r*1.05,e.r*.1+ra2*e.r*.4);ctx.stroke();
+      ctx.fillStyle=flash?"#fff":"#6a5484";
+      ctx.beginPath();ctx.arc(e.r*1.05,e.r*.1+ra2*e.r*.4,e.r*.12,0,7);ctx.fill();}
+    /* hooded robe: narrow shoulders, wide tattered hem */
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,0,e.r,"#5c4a78","#2c2040");
+    ctx.beginPath();ctx.moveTo(-e.r*.35,-e.r*.75);
+    ctx.quadraticCurveTo(0,-e.r*1.05,e.r*.35,-e.r*.75);
+    ctx.quadraticCurveTo(e.r*.85,-e.r*.1,e.r*.95,e.r*.45);
+    ctx.lineTo(e.r*.62,e.r*.5);
+    ctx.lineTo(e.r*.5,e.r*(.95+.12*Math.sin(P.ph*2)));ctx.lineTo(e.r*.28,e.r*.5);
+    ctx.lineTo(e.r*.1,e.r*(1.0+.1*Math.sin(P.ph*2+2)));ctx.lineTo(-e.r*.12,e.r*.5);
+    ctx.lineTo(-e.r*.32,e.r*(.9+.12*Math.sin(P.ph*2+4)));ctx.lineTo(-e.r*.52,e.r*.45);
+    ctx.quadraticCurveTo(-e.r*.85,-e.r*.1,-e.r*.35,-e.r*.75);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+    /* pointed hood shadowing a dark face recess */
+    ctx.fillStyle=flash?"#fff":"#43335c";
+    ctx.beginPath();ctx.moveTo(-e.r*.5,-e.r*.5);ctx.quadraticCurveTo(0,-e.r*1.5,e.r*.5,-e.r*.5);
+    ctx.quadraticCurveTo(e.r*.28,-e.r*.1,0,-e.r*.06);ctx.quadraticCurveTo(-e.r*.28,-e.r*.1,-e.r*.5,-e.r*.5);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.8)";ctx.lineWidth=1.6;ctx.stroke();
+    ctx.fillStyle="#140c22";ctx.beginPath();ctx.ellipse(e.r*.12,-e.r*.4,e.r*.3,e.r*.36,0,0,7);ctx.fill();
+    /* glowing sockets set forward in the face */
+    var efl=.7+.3*Math.sin(tt*17+e.r);glow(e.r*.16,-e.r*.42,e.r*.32,"#ffd700",.35*efl);
+    ctx.fillStyle="#ffd700";ctx.shadowColor="#ffd700";ctx.shadowBlur=5*efl;
+    ctx.fillRect(e.r*.06,-e.r*.48,e.r*.11,e.r*.13);ctx.fillRect(e.r*.26,-e.r*.46,e.r*.11,e.r*.13);ctx.shadowBlur=0;
+    /* shading: dark bottom wash, pale top-left rim */
+    ctx.fillStyle="rgba(6,2,14,.3)";ctx.beginPath();ctx.ellipse(0,e.r*.6,e.r*.65,e.r*.4,0,0,7);ctx.fill();
+    enRim(e.r*.85,"rgba(215,205,245,.55)",.55);
+    ctx.restore();
   }else if(e.type==="skitter"){
-    ctx.fillStyle=flash?"#fff":"#5f2a4a";
-    ctx.beginPath();ctx.ellipse(0,0,e.r,e.r*.7,0,0,7);ctx.fill();
-    ctx.strokeStyle="#ff7ab0";ctx.lineWidth=2;
-    for(var i=-1;i<=1;i++){ctx.beginPath();ctx.moveTo(i*6,-e.r*.5);ctx.lineTo(i*10,-e.r);ctx.stroke();ctx.beginPath();ctx.moveTo(i*6,e.r*.5);ctx.lineTo(i*10,e.r);ctx.stroke();}
-    ctx.fillStyle="#fff";ctx.fillRect(-6,-3,4,4);ctx.fillRect(2,-3,4,4);
+    /* GFX A rev2: low splayed insect — 6 jointed legs (3 per side), segmented
+       abdomen trailing behind, blunt head with splitting mandibles; rotates
+       to face its heading. No disc body. */
+    var P=enParts(e,tt);
+    ctx.save();ctx.translate(0,P.bob*.4);ctx.rotate(angTo(e,G.hero));
+    /* 6 jointed legs, knees hinged above the back */
+    ctx.strokeStyle=flash?"#fff":"#4a1830";ctx.lineWidth=2.2;ctx.lineCap="round";
+    for(var lg=-1;lg<=1;lg++){
+      var la=Math.sin(P.ph*2+lg*1.9)*.3;
+      for(var sd=-1;sd<=1;sd+=2){
+        ctx.beginPath();ctx.moveTo(sd*e.r*.4,lg*e.r*.28);
+        ctx.lineTo(sd*e.r*(1.05+la*.15),lg*e.r*.28-e.r*.55);
+        ctx.lineTo(sd*e.r*(1.28+la*.2),lg*e.r*.3+e.r*.5);ctx.stroke();}}
+    /* segmented abdomen: 3 overlapping plates shrinking to the rear */
+    for(var sg=2;sg>=0;sg--){
+      var gx=-e.r*(.1+sg*.42);
+      ctx.fillStyle=flash?"#fff":enGrad(e,gx,0,e.r*(1-sg*.14),"#7c3a5e","#371828");
+      ctx.beginPath();ctx.ellipse(gx,0,e.r*(1-sg*.16),e.r*(.6-sg*.06),0,0,7);ctx.fill();
+      ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=1.8;ctx.stroke();}
+    /* blunt head at the front */
+    ctx.fillStyle=flash?"#fff":enGrad(e,e.r*.8,0,e.r*.35,"#5c2a42","#31152a");
+    ctx.beginPath();ctx.ellipse(e.r*.78,0,e.r*.4,e.r*.33,0,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=1.8;ctx.stroke();
+    /* mandibles opening and closing */
+    var md=Math.abs(Math.sin(tt*6))*.5+.2;
+    ctx.strokeStyle=flash?"#fff":"#a05a80";ctx.lineWidth=2.4;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(e.r*1.02,-e.r*.1);ctx.quadraticCurveTo(e.r*1.35,-e.r*.28,e.r*1.42,-e.r*.02+md*e.r*.18);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(e.r*1.02,e.r*.1);ctx.quadraticCurveTo(e.r*1.35,e.r*.28,e.r*1.42,e.r*.02-md*e.r*.18);ctx.stroke();
+    /* eye cluster near the mandibles */
+    var efl2=.7+.3*Math.sin(tt*17+e.r);glow(e.r*.62,-e.r*.12,e.r*.35,"#ffd9ec",.3*efl2);
+    ctx.fillStyle="#ffd9ec";ctx.shadowColor="#ffd9ec";ctx.shadowBlur=4*efl2;
+    ctx.beginPath();ctx.arc(e.r*.6,-e.r*.14,2.2,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(e.r*.72,-e.r*.02,1.8,0,7);ctx.fill();ctx.shadowBlur=0;
+    /* shading: dark underbelly wash, pale top-left rim */
+    ctx.fillStyle="rgba(6,2,14,.35)";ctx.beginPath();ctx.ellipse(-e.r*.1,e.r*.3,e.r*.85,e.r*.3,0,0,7);ctx.fill();
+    enRim(e.r*.75,"rgba(255,190,215,.45)",.5);
+    ctx.restore();
   }else if(e.type==="brute"){
-    ctx.fillStyle=flash?"#fff":"#5a3a1a";
-    ctx.beginPath();ctx.arc(0,0,e.r,0,7);ctx.fill();
-    ctx.fillStyle="#d98a3a";ctx.beginPath();ctx.arc(0,-e.r*.3,e.r*.5,0,7);ctx.fill();
-    ctx.fillStyle="#ff3b3b";ctx.fillRect(-10,-4,8,5);ctx.fillRect(2,-4,8,5);
-    ctx.strokeStyle="#d98a3a";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(-e.r,-e.r*.6);ctx.lineTo(-e.r-10,-e.r);ctx.stroke();ctx.beginPath();ctx.moveTo(e.r,-e.r*.6);ctx.lineTo(e.r+10,-e.r);ctx.stroke();
+    /* GFX A rev2: hulking ogre — broad hunched torso, thick swinging arms with
+       fists, small horned head sunk between huge shoulders; no disc body. */
+    var P=enParts(e,tt);ctx.translate(0,P.bob*.6);
+    var arm=Math.sin(P.ph*2)*.5;
+    /* thick tree-trunk legs with heavy feet */
+    ctx.strokeStyle=flash?"#fff":"#4a3016";ctx.lineWidth=e.r*.34;ctx.lineCap="round";
+    for(var s=-1;s<=1;s+=2){
+      var la=Math.sin(P.ph*2+(s>0?0:Math.PI))*.3;
+      ctx.beginPath();ctx.moveTo(s*e.r*.42,e.r*.35);ctx.lineTo(s*e.r*.46+la*e.r*.15,e.r*.92);ctx.stroke();
+      ctx.fillStyle=flash?"#fff":"#33230e";
+      ctx.beginPath();ctx.ellipse(s*e.r*.52+la*e.r*.15,e.r*.96,e.r*.26,e.r*.12,0,0,7);ctx.fill();}
+    /* thick arms swinging from the huge shoulders */
+    ctx.strokeStyle=flash?"#fff":"#6b451f";ctx.lineWidth=e.r*.42;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(-e.r*1.0,-e.r*.5);ctx.lineTo(-e.r*1.35,-e.r*.22+arm*e.r*.5);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(e.r*1.0,-e.r*.5);ctx.lineTo(e.r*1.35,-e.r*.22-arm*e.r*.5);ctx.stroke();
+    /* hunched torso: huge shoulders over a humped back, tapering to the waist */
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,0,e.r,"#8a5c2c","#3f2a10");
+    ctx.beginPath();
+    ctx.moveTo(-e.r*1.1,-e.r*.42);
+    ctx.quadraticCurveTo(-e.r*1.18,-e.r*.95,-e.r*.62,-e.r*.88);
+    ctx.quadraticCurveTo(0,-e.r*1.12,e.r*.62,-e.r*.88);
+    ctx.quadraticCurveTo(e.r*1.18,-e.r*.95,e.r*1.1,-e.r*.42);
+    ctx.quadraticCurveTo(e.r*1.02,-e.r*.05,e.r*.62,e.r*.42);
+    ctx.quadraticCurveTo(0,e.r*.6,-e.r*.62,e.r*.42);
+    ctx.quadraticCurveTo(-e.r*1.02,-e.r*.05,-e.r*1.1,-e.r*.42);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2.2;ctx.stroke();
+    /* back ridge plates riding over the shoulders */
+    ctx.fillStyle=flash?"#fff":"#d98a3a";
+    for(var bp=0;bp<4;bp++){var bxp=-e.r*.78+bp*e.r*.52;
+      ctx.beginPath();ctx.moveTo(bxp-e.r*.18,-e.r*.72);ctx.quadraticCurveTo(bxp,-e.r*1.02,bxp+e.r*.18,-e.r*.72);ctx.closePath();ctx.fill();
+      ctx.strokeStyle="rgba(70,35,10,.8)";ctx.lineWidth=1.4;ctx.stroke();}
+    /* small head sunk between the shoulders: curved horns, close-set eyes, tusks */
+    ctx.fillStyle=flash?"#fff":"#5c3d1c";
+    ctx.beginPath();ctx.arc(0,-e.r*.74,e.r*.34,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=1.8;ctx.stroke();
+    ctx.strokeStyle="#e8d5b0";ctx.lineWidth=2.8;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(-e.r*.24,-e.r*.92);ctx.quadraticCurveTo(-e.r*.6,-e.r*1.12,-e.r*.62,-e.r*1.38);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(e.r*.24,-e.r*.92);ctx.quadraticCurveTo(e.r*.6,-e.r*1.12,e.r*.62,-e.r*1.38);ctx.stroke();
+    enEyes(e.r,e.r*.12,-e.r*.78,4.4,"#ff3b3b",tt);
+    ctx.strokeStyle="#e8d5b0";ctx.lineWidth=2.4;
+    ctx.beginPath();ctx.moveTo(-e.r*.2,-e.r*.6);ctx.quadraticCurveTo(-e.r*.28,-e.r*.44,-e.r*.08,-e.r*.42);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(e.r*.2,-e.r*.6);ctx.quadraticCurveTo(e.r*.28,-e.r*.44,e.r*.08,-e.r*.42);ctx.stroke();
+    /* fists with knuckle creases at the arm ends */
+    for(var s2=-1;s2<=1;s2+=2){
+      var fy=-e.r*.22+(s2>0?-arm:arm)*e.r*.5;
+      ctx.fillStyle=flash?"#fff":"#7a5024";
+      ctx.beginPath();ctx.arc(s2*e.r*1.35,fy,e.r*.34,0,7);ctx.fill();
+      ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+      ctx.strokeStyle="rgba(40,20,6,.6)";ctx.lineWidth=1.2;
+      ctx.beginPath();ctx.moveTo(s2*e.r*1.22,fy-e.r*.13);ctx.lineTo(s2*e.r*1.5,fy-e.r*.09);ctx.stroke();}
+    /* belly strap + rim light along the left shoulder hump */
+    ctx.strokeStyle="rgba(30,15,4,.8)";ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(-e.r*.92,e.r*.05);ctx.quadraticCurveTo(0,e.r*.4,e.r*.92,e.r*.05);ctx.stroke();
+    ctx.strokeStyle="rgba(255,180,90,.4)";ctx.lineWidth=2.4;
+    ctx.beginPath();ctx.moveTo(-e.r*1.08,-e.r*.5);ctx.quadraticCurveTo(-e.r*1.05,-e.r*.9,-e.r*.62,-e.r*.86);ctx.stroke();
+    ctx.strokeStyle="#e8d5b0";ctx.lineWidth=3;
+    ctx.beginPath();ctx.moveTo(-e.r*.3,e.r*.18);ctx.quadraticCurveTo(-e.r*.42,e.r*.45,-e.r*.2,e.r*.5);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(e.r*.3,e.r*.18);ctx.quadraticCurveTo(e.r*.42,e.r*.45,e.r*.2,e.r*.5);ctx.stroke();
+    enEyes(e.r,e.r*.36,-e.r*.2,7,"#ff3b3b",tt);
+    enRim(e.r*.95,"rgba(255,180,90,.35)",.4);
   }else if(e.type==="wisp"){
-    ctx.fillStyle=flash?"#fff":"rgba(120,220,255,.85)";
-    ctx.beginPath();ctx.arc(0,0,e.r,0,7);ctx.fill();
-    ctx.strokeStyle="#c9f4ff";ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,e.r+4+Math.sin(e.wob*2)*2,0,7);ctx.stroke();
-    ctx.fillStyle="#0a2a3a";ctx.fillRect(-5,-3,3,3);ctx.fillRect(2,-3,3,3);
+    /* GFX A rev2: teardrop flame — bright inner core, tapering multi-segment
+       tail trailing opposite its heading; no hard circle. */
+    var wb=Math.sin(tt*2.4+e.x*.02)*e.r*.25;
+    ctx.save();ctx.translate(0,wb);ctx.rotate(angTo(e,G.hero));
+    var wpl=1+Math.sin(tt*6+e.x)*.05;ctx.scale(wpl,wpl);
+    /* tail: 4 tapering segments swaying behind */
+    for(var s3=3;s3>=0;s3--){
+      var sa=tt*4.5-s3*1.2;
+      ctx.fillStyle=flash?"#fff":(s3%2?"rgba(125,215,255,.5)":"rgba(90,175,240,.36)");
+      ctx.beginPath();ctx.ellipse(-e.r*(.45+s3*.48),Math.sin(sa)*e.r*.3,e.r*(.42-s3*.09),e.r*(.34-s3*.08),0,0,7);ctx.fill();}
+    /* teardrop body: round head at the front, drawn-out point at the back */
+    var wg=ctx.createRadialGradient(e.r*.3,-e.r*.08,e.r*.12,0,0,e.r*1.05);
+    wg.addColorStop(0,flash?"#fff":"#f2fdff");wg.addColorStop(.5,flash?"#fff":"rgba(140,225,255,.9)");wg.addColorStop(1,"rgba(60,150,205,.55)");
+    ctx.fillStyle=wg;
+    ctx.beginPath();ctx.moveTo(-e.r*1.05,Math.sin(tt*5)*e.r*.08);
+    ctx.quadraticCurveTo(-e.r*.4,-e.r*.8,e.r*.6,-e.r*.35);
+    ctx.quadraticCurveTo(e.r*1.05,0,e.r*.6,e.r*.35);
+    ctx.quadraticCurveTo(-e.r*.4,e.r*.8,-e.r*1.05,Math.sin(tt*5)*e.r*.08);ctx.closePath();ctx.fill();
+    /* hot core */
+    ctx.fillStyle="rgba(255,255,255,.95)";ctx.beginPath();ctx.arc(e.r*.22,0,e.r*.26,0,7);ctx.fill();
+    /* dark eyes set forward in the flame */
+    ctx.fillStyle="#0a2a3a";ctx.fillRect(e.r*.44,-e.r*.22,e.r*.13,e.r*.17);ctx.fillRect(e.r*.66,-e.r*.22,e.r*.13,e.r*.17);
+    ctx.restore();
   }else if(e.type==="shieldbearer"){
-    ctx.fillStyle=flash?"#fff":"#3a3f55";
-    ctx.beginPath();ctx.arc(0,0,e.r,0,7);ctx.fill();
-    ctx.fillStyle="#9aa6c8";ctx.beginPath();ctx.arc(0,-e.r*.3,e.r*.5,0,7);ctx.fill();
-    ctx.fillStyle="#c8d2f0";ctx.beginPath();ctx.arc(e.r*.9,0,e.r*.55,-1.2,1.2);ctx.lineTo(e.r*.9,0);ctx.fill();
-    ctx.fillStyle="#ffd700";ctx.fillRect(-8,-4,5,4);ctx.fillRect(3,-4,5,4);
+    /* GFX A rev2: armoured soldier — helm with visor, pauldrons, chest plate,
+       plated skirt, and a big shaded round shield held in front that overlaps
+       the body over its own drop shadow. */
+    var P=enParts(e,tt);ctx.translate(0,P.bob*.6);
+    enWindup(e);
+    /* armoured greaves with sabatons */
+    ctx.strokeStyle=flash?"#fff":"#2a3450";ctx.lineWidth=e.r*.28;ctx.lineCap="round";
+    for(var s3=-1;s3<=1;s3+=2){
+      var ga=Math.sin(P.ph*2+(s3>0?0:Math.PI))*.25;
+      ctx.beginPath();ctx.moveTo(s3*e.r*.32,e.r*.3);ctx.lineTo(s3*e.r*.34+ga*e.r*.12,e.r*.82);ctx.stroke();
+      ctx.fillStyle=flash?"#fff":"#1c2130";
+      ctx.beginPath();ctx.ellipse(s3*e.r*.4+ga*e.r*.12,e.r*.88,e.r*.22,e.r*.11,0,0,7);ctx.fill();}
+    /* chest plate: shoulders tapering to the waist */
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,0,e.r,"#5a6690","#232b40");
+    ctx.beginPath();
+    ctx.moveTo(-e.r*.62,-e.r*.62);ctx.quadraticCurveTo(0,-e.r*.8,e.r*.62,-e.r*.62);
+    ctx.quadraticCurveTo(e.r*.5,0,e.r*.42,e.r*.3);
+    ctx.lineTo(-e.r*.42,e.r*.3);ctx.quadraticCurveTo(-e.r*.5,0,-e.r*.62,-e.r*.62);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+    /* plated skirt (faulds) with tasset lines */
+    ctx.fillStyle=flash?"#fff":"#3c4763";
+    ctx.beginPath();ctx.moveTo(-e.r*.42,e.r*.28);ctx.lineTo(e.r*.42,e.r*.28);
+    ctx.lineTo(e.r*.6,e.r*.85);ctx.lineTo(-e.r*.6,e.r*.85);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(16,22,38,.9)";ctx.lineWidth=1.6;ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-e.r*.2,e.r*.28);ctx.lineTo(-e.r*.28,e.r*.85);ctx.moveTo(e.r*.2,e.r*.28);ctx.lineTo(e.r*.28,e.r*.85);ctx.stroke();
+    /* chest emblem */
+    ctx.fillStyle=flash?"#fff":"#ffd700";
+    ctx.beginPath();ctx.moveTo(0,-e.r*.4);ctx.lineTo(e.r*.15,-e.r*.14);ctx.lineTo(0,e.r*.12);ctx.lineTo(-e.r*.15,-e.r*.14);ctx.closePath();ctx.fill();
+    ctx.fillStyle=flash?"#fff":"#9aa6c8";
+    ctx.beginPath();ctx.arc(-e.r*.62,-e.r*.5,e.r*.38,Math.PI*.95,Math.PI*2.05);ctx.closePath();ctx.fill();
+    ctx.beginPath();ctx.arc(e.r*.62,-e.r*.5,e.r*.38,Math.PI*.95,Math.PI*2.05);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(20,26,40,.85)";ctx.lineWidth=1.6;ctx.stroke();
+    /* helm with visor slit and crest ridge */
+    ctx.fillStyle=flash?"#fff":"#9aa6c8";
+    ctx.beginPath();ctx.arc(0,-e.r*.74,e.r*.34,Math.PI*.9,Math.PI*2.1);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(20,26,40,.85)";ctx.lineWidth=1.6;ctx.stroke();
+    ctx.fillStyle="#12182a";ctx.fillRect(-e.r*.24,-e.r*.74,e.r*.48,e.r*.13);
+    enEyes(e.r,e.r*.11,-e.r*.68,3.4,"#ffd700",tt);
+    ctx.fillStyle="#c8d4f0";ctx.fillRect(-e.r*.04,-e.r*1.18,e.r*.08,e.r*.36);
+    /* shield drop shadow, then the big shaded round shield held in front */
+    ctx.fillStyle="rgba(4,2,12,.55)";
+    ctx.beginPath();ctx.ellipse(e.r*1.02,e.r*.12,e.r*.74,e.r*.82,0,0,7);ctx.fill();
+    var ssg=ctx.createRadialGradient(e.r*.7,-e.r*.24,e.r*.1,e.r*.95,0,e.r*.95);
+    ssg.addColorStop(0,flash?"#fff":"#eef3ff");ssg.addColorStop(.55,flash?"#fff":"#9fb0d4");ssg.addColorStop(1,flash?"#fff":"#4c5c8a");
+    ctx.fillStyle=ssg;
+    ctx.beginPath();ctx.arc(e.r*.95,0,e.r*.85,0,7);ctx.fill();
+    ctx.strokeStyle="#f0f5ff";ctx.lineWidth=2.2;ctx.stroke();
+    ctx.strokeStyle="rgba(20,30,50,.7)";ctx.lineWidth=1.4;
+    ctx.beginPath();ctx.arc(e.r*.95,0,e.r*.6,0,7);ctx.stroke();
+    ctx.fillStyle="#ffd700";ctx.beginPath();ctx.arc(e.r*.95,0,e.r*.13,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(120,90,20,.8)";ctx.lineWidth=1;ctx.stroke();
+    /* rim light on the left pauldron */
+    ctx.strokeStyle="rgba(200,215,255,.45)";ctx.lineWidth=2.2;
+    ctx.beginPath();ctx.arc(-e.r*.62,-e.r*.5,e.r*.4,Math.PI*1.05,Math.PI*1.75);ctx.stroke();
   }else if(e.type==="bomber"){
     var bl2=e.fuse>0&&Math.floor(e.fuse*14)%2===0;
-    ctx.fillStyle=flash||bl2?"#fff":"#6a2a10";ctx.beginPath();ctx.arc(0,0,e.r,0,7);ctx.fill();
-    ctx.fillStyle="#ff8a3a";ctx.beginPath();ctx.arc(0,2,e.r*.6,0,7);ctx.fill();
-    ctx.strokeStyle="#ffd700";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,-e.r);ctx.lineTo(4,-e.r-8);ctx.stroke();
-    ctx.fillStyle="#2a0a00";ctx.fillRect(-6,-2,4,4);ctx.fillRect(2,-2,4,4);
+    /* GFX A rev2: keg goblin — stocky hunched body with a strapped powder keg
+       on its back, short legs, lit fuse; blink telegraph unchanged. */
+    var P=enParts(e,tt);ctx.translate(0,P.bob*.7);
+    enWindup(e);
+    ctx.save();
+    if(G.hero.x<e.x)ctx.scale(-1,1);
+    /* short stubby legs with flat feet */
+    ctx.strokeStyle=flash||bl2?"#fff":"#5a2c10";ctx.lineWidth=e.r*.3;ctx.lineCap="round";
+    for(var s4=-1;s4<=1;s4+=2){
+      var bla=Math.sin(P.ph*2+(s4>0?0:Math.PI))*.3;
+      ctx.beginPath();ctx.moveTo(s4*e.r*.3,e.r*.38);ctx.lineTo(s4*e.r*.34+bla*e.r*.12,e.r*.82);ctx.stroke();
+      ctx.fillStyle=flash||bl2?"#fff":"#3a1508";
+      ctx.beginPath();ctx.ellipse(s4*e.r*.42+bla*e.r*.12,e.r*.86,e.r*.18,e.r*.1,0,0,7);ctx.fill();}
+    /* powder keg strapped on the back: wooden barrel with band rings */
+    ctx.save();ctx.translate(-e.r*.58,-e.r*.3);ctx.rotate(-.28);
+    ctx.fillStyle=flash||bl2?"#fff":enGrad(e,0,0,e.r*.6,"#7a4a22","#3a2010");
+    if(ctx.roundRect){ctx.beginPath();ctx.roundRect(-e.r*.4,-e.r*.58,e.r*.8,e.r*1.16,e.r*.18);ctx.fill();}
+    else ctx.fillRect(-e.r*.4,-e.r*.58,e.r*.8,e.r*1.16);
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=1.8;ctx.stroke();
+    ctx.strokeStyle="rgba(220,185,120,.55)";ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(-e.r*.4,-e.r*.26);ctx.lineTo(e.r*.4,-e.r*.26);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-e.r*.4,e.r*.26);ctx.lineTo(e.r*.4,e.r*.26);ctx.stroke();
+    ctx.restore();
+    /* stocky hunched goblin body: narrow shoulders, wide base */
+    ctx.fillStyle=flash||bl2?"#fff":enGrad(e,0,0,e.r,"#a05624","#4a1c0a");
+    ctx.beginPath();
+    ctx.moveTo(-e.r*.5,-e.r*.5);ctx.quadraticCurveTo(0,-e.r*.72,e.r*.5,-e.r*.5);
+    ctx.quadraticCurveTo(e.r*.72,-e.r*.08,e.r*.55,e.r*.48);
+    ctx.quadraticCurveTo(0,e.r*.68,-e.r*.55,e.r*.48);
+    ctx.quadraticCurveTo(-e.r*.72,-e.r*.08,-e.r*.5,-e.r*.5);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+    /* straps running from the shoulder back to the keg */
+    ctx.strokeStyle="rgba(40,18,4,.85)";ctx.lineWidth=2.4;
+    ctx.beginPath();ctx.moveTo(-e.r*.42,-e.r*.42);ctx.quadraticCurveTo(-e.r*.12,-e.r*.34,-e.r*.02,-e.r*.12);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-e.r*.4,-e.r*.02);ctx.quadraticCurveTo(-e.r*.18,e.r*.14,-e.r*.1,e.r*.32);ctx.stroke();
+    /* big goblin head with pointed ear and snout; eyes keep the charge blink */
+    ctx.fillStyle=flash||bl2?"#fff":"#b8662e";
+    ctx.beginPath();ctx.moveTo(-e.r*.18,-e.r*.56);ctx.quadraticCurveTo(e.r*.6,-e.r*.82,e.r*.72,-e.r*.46);
+    ctx.quadraticCurveTo(e.r*.58,-e.r*.1,e.r*.08,e.r*.04);ctx.quadraticCurveTo(-e.r*.34,-e.r*.18,-e.r*.18,-e.r*.56);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=1.8;ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-e.r*.16,-e.r*.5);ctx.lineTo(-e.r*.58,-e.r*.76);ctx.lineTo(-e.r*.26,-e.r*.3);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle=bl2?"#fff":"#2a0a00";ctx.fillRect(e.r*.28,-e.r*.5,4.4,3.6);ctx.fillRect(e.r*.48,-e.r*.46,4,3.2);
+    ctx.fillStyle=bl2?"#fff":"#ffcf60";ctx.fillRect(e.r*.28,-e.r*.5,4.4,1.4);ctx.fillRect(e.r*.48,-e.r*.46,4,1.4);
+    ctx.strokeStyle="rgba(60,24,4,.9)";ctx.lineWidth=1.4;
+    ctx.beginPath();ctx.moveTo(e.r*.54,-e.r*.24);ctx.quadraticCurveTo(e.r*.7,-e.r*.16,e.r*.66,-e.r*.02);ctx.stroke();
+    /* fuse rope off the keg bung; sputtering spark unchanged */
+    ctx.strokeStyle="#d9c9a8";ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(-e.r*.44,-e.r*.74);ctx.quadraticCurveTo(-e.r*.3,-e.r*1.04,-e.r*.08,-e.r*1.06);ctx.stroke();
+    if(!LOWFX){var fsp=(tt*20)%1;
+      ctx.globalAlpha=1-fsp;ctx.fillStyle="#ffd700";
+      for(var fs2=0;fs2<3;fs2++){ctx.beginPath();ctx.arc(-e.r*.08+Math.sin(tt*31+fs2*2)*3,-e.r*1.06-fsp*7,1.5,0,7);ctx.fill();}
+      ctx.globalAlpha=1;}
+    /* rim light over the left shoulder */
+    ctx.strokeStyle="rgba(255,160,80,.4)";ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(-e.r*.48,-e.r*.46);ctx.quadraticCurveTo(0,-e.r*.7,e.r*.28,-e.r*.56);ctx.stroke();
+    ctx.restore();
   }else if(e.type==="hexer"){
-    ctx.fillStyle=flash?"#fff":"#3a1a5a";ctx.beginPath();ctx.moveTo(0,-e.r-4);ctx.lineTo(e.r,e.r);ctx.lineTo(-e.r,e.r);ctx.closePath();ctx.fill();
-    ctx.fillStyle="#c46bff";ctx.beginPath();ctx.arc(0,-e.r*.2,e.r*.45,0,7);ctx.fill();
-    ctx.fillStyle="#fff";ctx.fillRect(-5,-e.r*.3,3,3);ctx.fillRect(2,-e.r*.3,3,3);
+    /* GFX A: robed cultist — hood, swaying cape hem, rune orbit while channelling */
+    var P=enParts(e,tt);ctx.translate(0,P.bob*.4);
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,0,e.r,"#55307f","#241040");
+    ctx.beginPath();ctx.moveTo(0,-e.r-6);
+    ctx.quadraticCurveTo(e.r,-e.r*.2,e.r*.92,e.r);ctx.lineTo(-e.r*.92,e.r);
+    ctx.quadraticCurveTo(-e.r,-e.r*.2,0,-e.r-6);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle=flash?"#fff":"rgba(90,40,150,.6)";
+    for(var hx2=0;hx2<3;hx2++){var hxx=(hx2-1)*e.r*.55;
+      ctx.beginPath();ctx.moveTo(hxx-e.r*.16,e.r*.7);ctx.lineTo(hxx+Math.sin(P.ph*2+hx2*2)*e.r*.14,e.r*1.18);ctx.lineTo(hxx+e.r*.16,e.r*.7);ctx.closePath();ctx.fill();}
+    ctx.fillStyle="#0d0518";ctx.beginPath();ctx.moveTo(0,-e.r-4);ctx.quadraticCurveTo(e.r*.55,-e.r*.55,0,-e.r*.05);ctx.quadraticCurveTo(-e.r*.55,-e.r*.55,0,-e.r-4);ctx.closePath();ctx.fill();
+    ctx.fillStyle=flash?"#fff":"#c46bff";ctx.beginPath();ctx.arc(0,-e.r*.42,e.r*.24,0,7);ctx.fill();
+    ctx.fillStyle="#fff";ctx.fillRect(-5,-e.r*.48,3,3);ctx.fillRect(2,-e.r*.48,3,3);
+    if(e.chan&&!LOWFX){for(var ro=0;ro<3;ro++){var ra2=tt*2.2+ro*2.09;
+      ctx.globalAlpha=.55+.35*Math.sin(tt*7+ro);
+      ctx.fillStyle="#e0b0ff";ctx.fillRect(Math.cos(ra2)*e.r*1.15-2,-e.r*.3+Math.sin(ra2)*e.r*.7-2,4,4);}
+      ctx.globalAlpha=1;}
+    enRim(e.r*.85,"rgba(220,160,255,.4)",.4);
   }else if(e.type==="spitter"){
-    ctx.fillStyle=flash?"#fff":"#204a3a";
-    ctx.beginPath();ctx.arc(0,0,e.r,0,7);ctx.fill();
-    ctx.fillStyle="#5affb0";ctx.beginPath();ctx.arc(0,-e.r*.3,e.r*.5,0,7);ctx.fill();
-    ctx.fillStyle="#5affb0";ctx.fillRect(-6,-2,12,5);
+    /* GFX A rev2: hunched amphibian — wide flat head with a big maw, bulging
+       throat sac, splayed front legs, folded rear haunches. */
+    var P=enParts(e,tt);ctx.translate(0,P.bob*.6);
+    var puff=1+(e.chan?Math.min(1,e.chan.t)*.25:0)+Math.sin(P.ph*2)*.04;
+    ctx.save();
+    if(G.hero.x<e.x)ctx.scale(-1,1);
+    /* folded rear haunch behind the body */
+    ctx.fillStyle=flash?"#fff":"#1a4a38";
+    ctx.beginPath();ctx.ellipse(-e.r*.62,e.r*.3,e.r*.42,e.r*.34,-.25,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=1.8;ctx.stroke();
+    /* splayed front legs with webbed feet */
+    ctx.strokeStyle=flash?"#fff":"#1e5a44";ctx.lineWidth=e.r*.24;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(e.r*.4,e.r*.15);ctx.lineTo(e.r*.95,e.r*.72);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-e.r*.15,e.r*.35);ctx.lineTo(-e.r*.35,e.r*.78);ctx.stroke();
+    ctx.fillStyle=flash?"#fff":"#1e5a44";
+    ctx.beginPath();ctx.ellipse(e.r*1.0,e.r*.78,e.r*.2,e.r*.1,0,0,7);ctx.fill();
+    ctx.beginPath();ctx.ellipse(-e.r*.42,e.r*.84,e.r*.18,e.r*.09,0,0,7);ctx.fill();
+    /* wide hunched body: deep back arch, head merged low at the front */
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,0,e.r,"#3a7a5e","#123228");
+    ctx.beginPath();
+    ctx.moveTo(-e.r*.85,e.r*.1);
+    ctx.quadraticCurveTo(-e.r*.9,-e.r*.6,-e.r*.2,-e.r*.82);
+    ctx.quadraticCurveTo(e.r*.45,-e.r*1.0,e.r*.85,-e.r*.55);
+    ctx.quadraticCurveTo(e.r*1.1,-e.r*.1,e.r*.75,e.r*.3);
+    ctx.quadraticCurveTo(e.r*.1,e.r*.62,-e.r*.6,e.r*.45);
+    ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+    /* dorsal glands along the back arch */
+    ctx.fillStyle=flash?"#fff":"#1e5a44";
+    for(var dg=0;dg<3;dg++){ctx.beginPath();ctx.arc(-e.r*.45+dg*e.r*.32,-e.r*(.78-dg*.05),e.r*.12,Math.PI,Math.PI*2);ctx.closePath();ctx.fill();
+      ctx.strokeStyle="rgba(8,30,20,.8)";ctx.lineWidth=1.2;ctx.stroke();}
+    /* throat sac bulging under the jaw with the spit wind-up */
+    ctx.fillStyle=flash?"#fff":"rgba(122,255,176,.75)";
+    ctx.beginPath();ctx.arc(e.r*.55,e.r*.14,e.r*(.28+.55*(puff-1)),0,7);ctx.fill();
+    ctx.strokeStyle="rgba(40,120,80,.7)";ctx.lineWidth=1.4;ctx.stroke();
+    /* big maw: dark gape, bright inner membrane, dribble streaks, jaw line */
+    ctx.fillStyle="#04140c";
+    ctx.beginPath();ctx.ellipse(e.r*.5,-e.r*.34,e.r*.4*puff,e.r*.2*puff,.2,0,7);ctx.fill();
+    ctx.fillStyle="rgba(90,255,176,.8)";
+    ctx.beginPath();ctx.ellipse(e.r*.5,-e.r*.32,e.r*.34*puff,e.r*.1*puff,.2,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(90,255,176,.9)";ctx.lineWidth=1.4;
+    ctx.beginPath();ctx.moveTo(e.r*.3,-e.r*.3);ctx.lineTo(e.r*.28,-e.r*.12);ctx.moveTo(e.r*.5,-e.r*.26);ctx.lineTo(e.r*.5,-e.r*.06);ctx.moveTo(e.r*.72,-e.r*.3);ctx.lineTo(e.r*.74,-e.r*.12);ctx.stroke();
+    ctx.strokeStyle="rgba(10,4,20,.9)";ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(e.r*.12,-e.r*.3);ctx.quadraticCurveTo(e.r*.5,-e.r*.58,e.r*.88,-e.r*.32);ctx.stroke();
+    /* eye bumps on the wide head, above the maw */
+    ctx.fillStyle=flash?"#fff":"#2c6a52";
+    ctx.beginPath();ctx.arc(e.r*.52,-e.r*.68,e.r*.14,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(e.r*.18,-e.r*.64,e.r*.11,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.8)";ctx.lineWidth=1.2;ctx.stroke();
+    var efl3=.7+.3*Math.sin(tt*17+e.r);
+    ctx.fillStyle="#b8ffe0";ctx.shadowColor="#b8ffe0";ctx.shadowBlur=5*efl3;
+    ctx.beginPath();ctx.arc(e.r*.52,-e.r*.68,e.r*.06,0,7);ctx.fill();
+    ctx.beginPath();ctx.arc(e.r*.18,-e.r*.64,e.r*.05,0,7);ctx.fill();ctx.shadowBlur=0;
+    /* rim light along the back arch */
+    ctx.strokeStyle="rgba(140,255,200,.4)";ctx.lineWidth=2.2;
+    ctx.beginPath();ctx.moveTo(-e.r*.75,-e.r*.25);ctx.quadraticCurveTo(-e.r*.5,-e.r*.78,-e.r*.15,-e.r*.86);ctx.stroke();
+    ctx.restore();
   }else if(e.type==="charger"){ /* BATCH 3 (B2): wedge body, forward tusks, wind-up telegraph */
     var chgA=e.dash?e.dash.a:angTo(e,G.hero);
     ctx.save();ctx.rotate(chgA);
-    ctx.fillStyle=flash?"#fff":"#5a4020";
+    /* GFX A: boar-beetle — layered wedge hide, mane bristles, pawing hooves */
+    var P=enParts(e,tt);
+    /* pawing hooves */
+    ctx.strokeStyle="#33230f";ctx.lineWidth=3;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(-e.r*.4,-e.r*.55);ctx.lineTo(-e.r*.55,-e.r*1.05+Math.abs(P.step)*e.r*.2);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-e.r*.4,e.r*.55);ctx.lineTo(-e.r*.55,e.r*1.05-Math.abs(P.step)*e.r*.2);ctx.stroke();
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,0,e.r,"#7a5a2e","#3a2a12");
     ctx.beginPath();ctx.moveTo(e.r*1.15,0);ctx.lineTo(-e.r*.7,-e.r*.8);ctx.lineTo(-e.r,0);ctx.lineTo(-e.r*.7,e.r*.8);ctx.closePath();ctx.fill();
-    ctx.strokeStyle="#ffb14d";ctx.lineWidth=2.2;ctx.stroke();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+    /* hide plates */
+    ctx.strokeStyle="rgba(255,177,77,.5)";ctx.lineWidth=1.6;
+    for(var hp2=0;hp2<3;hp2++){ctx.beginPath();ctx.moveTo(e.r*(.7-hp2*.6),-e.r*(.7-hp2*.16));ctx.quadraticCurveTo(e.r*(.4-hp2*.6),0,e.r*(.7-hp2*.6),e.r*(.7-hp2*.16));ctx.stroke();}
+    /* mane bristles */
+    ctx.strokeStyle="#ffb14d";ctx.lineWidth=2;
+    for(var mn=0;mn<5;mn++){ctx.beginPath();ctx.moveTo(-e.r*.2+mn*e.r*.2,-e.r*.65);ctx.lineTo(-e.r*.35+mn*e.r*.22,-e.r*1.0);ctx.stroke();}
+    ctx.strokeStyle="#ffb14d";ctx.lineWidth=2.2;
     ctx.fillStyle="#ffb14d";ctx.beginPath();ctx.moveTo(e.r*.55,-5);ctx.lineTo(e.r*1.35,-2);ctx.lineTo(e.r*1.35,2);ctx.lineTo(e.r*.55,5);ctx.closePath();ctx.fill();
-    ctx.fillStyle="#2a1606";ctx.fillRect(e.r*.45,-6,5,4);ctx.fillRect(e.r*.45,2,5,4);
+    ctx.strokeStyle="rgba(120,70,20,.9)";ctx.lineWidth=1.4;ctx.stroke();
+    enEyes(e.r,e.r*.32,-e.r*.22,5,"#ffb14d",tt);
+    /* wind-up glow ring behind while charging */
+    if(e.dash){ctx.globalCompositeOperation="lighter";ctx.globalAlpha=.35+.3*Math.sin(tt*20);
+      ctx.fillStyle="#ffcf80";ctx.beginPath();ctx.arc(-e.r*.3,0,e.r*1.1,0,7);ctx.fill();
+      ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";}
     ctx.restore();
     if(e.dash&&e.dash.t<0.55){var pu=0.5+0.5*Math.abs(Math.sin(e.dash.t*20));
       ctx.setLineDash([10,8]);ctx.strokeStyle="rgba(255,255,255,"+(0.4+0.4*pu)+")";ctx.lineWidth=3;
       ctx.beginPath();ctx.moveTo(Math.cos(e.dash.a)*e.r,Math.sin(e.dash.a)*e.r);
       ctx.lineTo(Math.cos(e.dash.a)*340,Math.sin(e.dash.a)*340);ctx.stroke();ctx.setLineDash([]);}
   }else if(e.type==="summoner"){ /* BATCH 3 (B2): hooded cultist; the summon circle is the telegraph */
-    ctx.fillStyle=flash?"#fff":"#173a26";
+    /* GFX A: rift acolyte — layered robe, skull-face hood, channel wind-up */
+    var P=enParts(e,tt);ctx.translate(0,P.bob*.4);
+    enWindup(e);
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,0,e.r,"#1f5738","#0c2a1a");
     ctx.beginPath();ctx.moveTo(0,-e.r-6);ctx.quadraticCurveTo(e.r,e.r*.6,0,e.r);ctx.quadraticCurveTo(-e.r,e.r*.6,0,-e.r-6);ctx.closePath();ctx.fill();
-    ctx.strokeStyle="#7aff9a";ctx.lineWidth=2;ctx.stroke();
-    ctx.fillStyle="#7aff9a";ctx.beginPath();ctx.arc(0,-e.r*.25,e.r*.32,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+    /* robe fold lines */
+    ctx.strokeStyle="rgba(122,255,154,.28)";ctx.lineWidth=1.4;
+    ctx.beginPath();ctx.moveTo(0,-e.r*.2);ctx.lineTo(0,e.r*.8);ctx.moveTo(-e.r*.4,-e.r*.05);ctx.lineTo(-e.r*.5,e.r*.8);ctx.moveTo(e.r*.4,-e.r*.05);ctx.lineTo(e.r*.5,e.r*.8);ctx.stroke();
+    /* skull-face hood */
+    ctx.fillStyle="#0a2415";ctx.beginPath();ctx.moveTo(0,-e.r-5);ctx.quadraticCurveTo(e.r*.52,-e.r*.5,0,-e.r*.1);ctx.quadraticCurveTo(-e.r*.52,-e.r*.5,0,-e.r-5);ctx.closePath();ctx.fill();
+    ctx.fillStyle=flash?"#fff":"#7aff9a";ctx.beginPath();ctx.arc(0,-e.r*.25,e.r*.32,0,7);ctx.fill();
+    ctx.fillStyle="rgba(255,255,255,.85)";ctx.beginPath();ctx.arc(-e.r*.1,-e.r*.27,e.r*.06,0,7);ctx.fill();ctx.beginPath();ctx.arc(e.r*.1,-e.r*.27,e.r*.06,0,7);ctx.fill();
     ctx.fillStyle="#0a2415";ctx.fillRect(-6,-e.r*.38,4,4);ctx.fillRect(2,-e.r*.38,4,4);
+    enEyes(e.r,4,-e.r*.38,3.4,"#b8ffd0",tt);
+    enRim(e.r*.85,"rgba(160,255,190,.35)",.4);
     if(e.chan){var cr=e.chan.t/1.0;
       ctx.save();ctx.rotate(G.t*3);ctx.strokeStyle="rgba(122,255,154,"+(0.4+0.5*cr)+")";ctx.lineWidth=2.5;ctx.setLineDash([6,6]);
       ctx.beginPath();ctx.arc(0,e.r+14,30+cr*26,0,7);ctx.stroke();ctx.setLineDash([]);ctx.restore();}
   }else if(e.type==="sentinel"){ /* BATCH 3 (B2): broad tower shield facing the hero */
     var shA=angTo(e,G.hero);
     ctx.save();ctx.rotate(shA);
-    ctx.fillStyle=flash?"#fff":"#2c3752";
-    ctx.beginPath();ctx.arc(0,0,e.r*.85,0,7);ctx.fill();
-    ctx.fillStyle="#9fc4ff";
+    /* GFX A rev2: gate warden — tall armoured knight: plumed helm with visor,
+       pauldrons, plated skirt, and a big riveted tower shield in front that
+       overlaps the body over its own drop shadow. */
+    var P=enParts(e,tt);
+    enWindup(e);
+    /* armoured greaves behind the skirt */
+    ctx.strokeStyle=flash?"#fff":"#2a3450";ctx.lineWidth=e.r*.26;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(-e.r*.12,e.r*.35);ctx.lineTo(-e.r*.16,e.r*.85);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-e.r*.4,e.r*.3);ctx.lineTo(-e.r*.5,e.r*.8);ctx.stroke();
+    /* tall torso plate tapering to the waist */
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,0,e.r,"#4a5a82","#1a2236");
+    ctx.beginPath();
+    ctx.moveTo(-e.r*.55,-e.r*.6);ctx.quadraticCurveTo(0,-e.r*.78,e.r*.5,-e.r*.6);
+    ctx.quadraticCurveTo(e.r*.4,-e.r*.05,e.r*.34,e.r*.3);
+    ctx.lineTo(-e.r*.4,e.r*.3);ctx.quadraticCurveTo(-e.r*.48,-e.r*.05,-e.r*.55,-e.r*.6);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+    /* plated skirt with tasset lines */
+    ctx.fillStyle=flash?"#fff":"#2c3a5c";
+    ctx.beginPath();ctx.moveTo(-e.r*.4,e.r*.28);ctx.lineTo(e.r*.34,e.r*.28);
+    ctx.lineTo(e.r*.52,e.r*.9);ctx.lineTo(-e.r*.58,e.r*.9);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(16,22,38,.9)";ctx.lineWidth=1.6;ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-e.r*.12,e.r*.28);ctx.lineTo(-e.r*.18,e.r*.9);ctx.moveTo(e.r*.12,e.r*.28);ctx.lineTo(e.r*.16,e.r*.9);ctx.stroke();
+    /* surcoat tabard with rune */
+    ctx.fillStyle=flash?"#fff":"#232e4c";
+    ctx.fillRect(-e.r*.16,-e.r*.5,e.r*.32,e.r*.78);
+    ctx.strokeStyle="#cfe0ff";ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(-e.r*.1,e.r*.2);ctx.lineTo(0,e.r*.4);ctx.lineTo(e.r*.1,e.r*.2);ctx.stroke();
+    /* pauldrons over the shoulders */
+    ctx.fillStyle=flash?"#fff":"#9fc4ff";
+    ctx.beginPath();ctx.arc(-e.r*.5,-e.r*.52,e.r*.32,Math.PI*.95,Math.PI*2.05);ctx.closePath();ctx.fill();
+    ctx.beginPath();ctx.arc(e.r*.44,-e.r*.55,e.r*.3,Math.PI*.95,Math.PI*2.05);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(20,30,50,.85)";ctx.lineWidth=1.6;ctx.stroke();
+    /* tall helm with visor slit, crest ridge and plume */
+    ctx.fillStyle=flash?"#fff":"#9fc4ff";
+    ctx.beginPath();ctx.moveTo(-e.r*.28,-e.r*.5);ctx.quadraticCurveTo(0,-e.r*1.12,e.r*.28,-e.r*.5);
+    ctx.lineTo(e.r*.24,-e.r*.05);ctx.lineTo(-e.r*.24,-e.r*.05);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(20,30,50,.85)";ctx.lineWidth=1.6;ctx.stroke();
+    ctx.fillStyle="#141b30";ctx.fillRect(-e.r*.22,-e.r*.5,e.r*.44,e.r*.13);
+    ctx.fillStyle="#ffd9a0";
+    ctx.fillRect(-e.r*.12,-e.r*.48,3.6,3.6);ctx.fillRect(e.r*.04,-e.r*.48,3.6,3.6);
+    ctx.fillStyle="#c8d4f0";ctx.fillRect(-e.r*.05,-e.r*1.32,e.r*.1,e.r*.44);
+    ctx.fillStyle=flash?"#fff":"#5a74a8";
+    ctx.beginPath();ctx.moveTo(-e.r*.05,-e.r*1.28);ctx.quadraticCurveTo(-e.r*.42,-e.r*1.05,-e.r*.46,-e.r*.7);
+    ctx.quadraticCurveTo(-e.r*.26,-e.r*.82,-e.r*.05,-e.r*.98);ctx.closePath();ctx.fill();
+    /* tower shield: drop shadow, then bevelled slab + rivets + rune chevron */
+    ctx.fillStyle="rgba(4,2,12,.55)";
+    ctx.beginPath();ctx.moveTo(e.r*.72,-e.r*1.02);ctx.lineTo(e.r*1.56,-e.r*.66);ctx.lineTo(e.r*1.56,e.r*.66);ctx.lineTo(e.r*.72,e.r*1.02);ctx.closePath();ctx.fill();
+    var sgr=ctx.createLinearGradient(e.r*.6,-e.r,e.r*1.5,e.r);
+    sgr.addColorStop(0,flash?"#fff":"#dcebff");sgr.addColorStop(.6,flash?"#fff":"#9fc4ff");sgr.addColorStop(1,flash?"#fff":"#5a74a8");
+    ctx.fillStyle=sgr;
     ctx.beginPath();ctx.moveTo(e.r*.6,-e.r*.95);ctx.lineTo(e.r*1.5,-e.r*.6);ctx.lineTo(e.r*1.5,e.r*.6);ctx.lineTo(e.r*.6,e.r*.95);ctx.closePath();ctx.fill();
     ctx.strokeStyle="#e6f2ff";ctx.lineWidth=2.5;ctx.stroke();
     ctx.strokeStyle="rgba(20,30,50,.8)";ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(e.r*1.05,-e.r*.6);ctx.lineTo(e.r*1.05,e.r*.6);ctx.stroke();
-    ctx.fillStyle="#ffd9a0";ctx.fillRect(e.r*.2,-5,4,4);ctx.fillRect(e.r*.2,1,4,4);
+    ctx.fillStyle="#e6f2ff";
+    for(var rv=0;rv<6;rv++){ctx.beginPath();ctx.arc(e.r*(1.14+((rv%2)*.24)),(rv<3?-1:1)*e.r*(.26+(rv%3)*.17),2,0,7);ctx.fill();}
+    ctx.strokeStyle="#cfe0ff";ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(e.r*.78,-e.r*.3);ctx.lineTo(e.r*1.02,0);ctx.lineTo(e.r*.78,e.r*.3);ctx.stroke();
+    /* rim light on the far pauldron */
+    ctx.strokeStyle="rgba(200,220,255,.45)";ctx.lineWidth=2.2;
+    ctx.beginPath();ctx.arc(-e.r*.5,-e.r*.52,e.r*.34,Math.PI*1.05,Math.PI*1.75);ctx.stroke();
     ctx.restore();
   }else if(e.type==="weeper"){ /* BATCH 3 (B2): pale wraith; trailing tears, blinks in a puff */
     if(e.fade&&e.fade>0)ctx.globalAlpha=Math.max(0.12,1-Math.abs(e.fade-0.5)*1.6);
-    ctx.fillStyle=flash?"#fff":"rgba(207,232,255,.9)";
+    /* GFX A: pale wraith — layered shroud, weeping hollow eyes, trailing tear streaks */
+    var P=enParts(e,tt);var ws=Math.sin(tt*2+e.x*.03)*e.r*.18;ctx.translate(ws*.4,P.bob*.3);
+    /* trailing shroud tails */
+    ctx.fillStyle=flash?"#fff":"rgba(207,232,255,.45)";
+    for(var wt=0;wt<3;wt++){var wph=tt*2.4+wt*2.09;
+      ctx.beginPath();ctx.moveTo((wt-1)*e.r*.42,e.r*.3);
+      ctx.quadraticCurveTo((wt-1)*e.r*.5+Math.sin(wph)*e.r*.3,e.r*.8,(wt-1)*e.r*.42+Math.sin(wph)*e.r*.5,e.r*1.35);
+      ctx.lineTo((wt-1)*e.r*.42+Math.sin(wph)*e.r*.5+6,e.r*1.2);
+      ctx.quadraticCurveTo((wt-1)*e.r*.6,e.r*.6,(wt-1)*e.r*.42+8,e.r*.3);ctx.closePath();ctx.fill();}
+    var wgr=ctx.createLinearGradient(0,-e.r-8,0,e.r);
+    wgr.addColorStop(0,flash?"#fff":"rgba(235,246,255,.95)");wgr.addColorStop(1,flash?"#fff":"rgba(150,190,235,.5)");
+    ctx.fillStyle=wgr;
     ctx.beginPath();ctx.moveTo(0,-e.r-8);ctx.quadraticCurveTo(e.r,-e.r*.4,0,e.r);ctx.quadraticCurveTo(-e.r,-e.r*.4,0,-e.r-8);ctx.closePath();ctx.fill();
-    ctx.strokeStyle="#ffffff";ctx.lineWidth=1.5;ctx.stroke();
-    ctx.fillStyle="#1a2a3a";ctx.fillRect(-6,-e.r*.4,4,5);ctx.fillRect(2,-e.r*.4,4,5);
+    ctx.strokeStyle="rgba(255,255,255,.9)";ctx.lineWidth=1.5;ctx.stroke();
+    /* hollow weeping eyes with streaks */
+    ctx.fillStyle="#1a2a3a";ctx.beginPath();ctx.ellipse(-5,-e.r*.4,3.4,4.6,0,0,7);ctx.fill();ctx.beginPath();ctx.ellipse(6,-e.r*.4,3.4,4.6,0,0,7);ctx.fill();
+    glow(0,-e.r*.4,e.r*.7,"#cfe8ff",.3);
+    ctx.strokeStyle="rgba(160,200,240,.5)";ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(-5,-e.r*.1);ctx.lineTo(-6,e.r*.45);ctx.moveTo(6,-e.r*.1);ctx.lineTo(7,e.r*.5);ctx.stroke();
     ctx.fillStyle="rgba(207,232,255,.6)";
-    for(var tt=0;tt<3;tt++){var ty2=(G.t*40+tt*22)%34;
-      ctx.beginPath();ctx.ellipse(Math.sin(tt*2.1)*e.r*.5,e.r*.4+ty2,1.5,3,0,0,7);ctx.fill();}
+    for(var wt2=0;wt2<3;wt2++){var ty2=(G.t*40+wt2*22)%34;
+      ctx.beginPath();ctx.ellipse(Math.sin(wt2*2.1)*e.r*.5,e.r*.4+ty2,1.5,3,0,0,7);ctx.fill();}
     ctx.globalAlpha=1;
   }else if(e.type==="widow"){ /* BATCH 3 (B2): sniper spider; laser sight is the telegraph */
-    ctx.fillStyle=flash?"#fff":"#3a0d1a";
+    /* GFX A: sniper spider — jointed legs, abdomen marking, wind-up curl before the shot */
+    var P=enParts(e,tt);
+    ctx.strokeStyle="rgba(48,8,22,.95)";ctx.lineWidth=2.2;ctx.lineCap="round";
+    for(var wl=0;wl<4;wl++){var la=-0.7+wl*0.47;var lk=Math.sin(P.ph*2+wl)* .18;
+      var mx=0,my=e.r*.2,ex=Math.cos(la)*e.r*1.25,ey=Math.sin(la)*e.r*1.25+e.r*.2;
+      ctx.beginPath();ctx.moveTo(mx,my);ctx.lineTo(ex*.55,ey*.55-6+lk*e.r);ctx.lineTo(ex,ey);ctx.stroke();
+      var ex2=Math.cos(la+Math.PI)*e.r*1.25,ey2=Math.sin(la+Math.PI)*e.r*1.25+e.r*.2;
+      ctx.beginPath();ctx.moveTo(mx,my);ctx.lineTo(ex2*.55,ey2*.55-6-lk*e.r);ctx.lineTo(ex2,ey2);ctx.stroke();}
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,0,e.r,"#6b1a30","#26060f");
     ctx.beginPath();ctx.ellipse(0,0,e.r,e.r*.75,0,0,7);ctx.fill();
-    ctx.strokeStyle="#ff4d6a";ctx.lineWidth=1.6;
-    for(var wl=0;wl<4;wl++){var la=-0.7+wl*0.47;
-      ctx.beginPath();ctx.moveTo(0,e.r*.2);ctx.lineTo(Math.cos(la+Math.PI)*e.r*1.7,Math.sin(la+Math.PI)*e.r*1.7+e.r*.2);ctx.stroke();
-      ctx.beginPath();ctx.moveTo(0,e.r*.2);ctx.lineTo(Math.cos(la)*e.r*1.7,Math.sin(la)*e.r*1.7+e.r*.2);ctx.stroke();}
-    ctx.fillStyle="#ff4d6a";ctx.beginPath();ctx.arc(0,-e.r*.3,e.r*.35,0,7);ctx.fill();
-    ctx.fillStyle="#fff";ctx.fillRect(-7,-e.r*.42,4,4);ctx.fillRect(3,-e.r*.42,4,4);
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2;ctx.stroke();
+    /* hourglass marking on the abdomen */
+    ctx.fillStyle=flash?"#fff":"#ff4d6a";
+    ctx.beginPath();ctx.moveTo(0,-e.r*.1);ctx.lineTo(-e.r*.22,e.r*.35);ctx.lineTo(0,e.r*.55);ctx.lineTo(e.r*.22,e.r*.35);ctx.closePath();ctx.fill();
+    ctx.strokeStyle="rgba(20,4,10,.7)";ctx.lineWidth=1;ctx.stroke();
+    ctx.fillStyle=flash?"#fff":"#ff4d6a";ctx.beginPath();ctx.arc(0,-e.r*.3,e.r*.35,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(10,4,20,.7)";ctx.lineWidth=1.4;ctx.stroke();
+    enEyes(e.r,5,-e.r*.42,4,"#fff",tt);
+    enRim(e.r*.8,"rgba(255,110,140,.4)",.4);
     if(e.lock&&e.lock.t<0.9){var lp=e.lock.t/0.9;
       ctx.strokeStyle="rgba(255,60,90,"+(0.25+0.55*lp)+")";ctx.lineWidth=1.5;
       ctx.beginPath();ctx.moveTo(Math.cos(e.lock.a)*e.r,Math.sin(e.lock.a)*e.r);
       ctx.lineTo(Math.cos(e.lock.a)*760,Math.sin(e.lock.a)*760);ctx.stroke();
       ctx.fillStyle="rgba(255,60,90,"+(0.3+0.6*lp)+")";ctx.beginPath();ctx.arc(Math.cos(e.lock.a)*760,Math.sin(e.lock.a)*760,4+3*lp,0,7);ctx.fill();}
   }else if(e.type==="colossus"){ /* BATCH 3 (B2): hulking giant; slam ring is the telegraph */
-    ctx.fillStyle=flash?"#fff":"#4a3018";
+    /* GFX A: hulking giant — cracked-stone hide, swinging arms, raised slam wind-up */
+    var P=enParts(e,tt);ctx.translate(0,P.bob*.5);
+    enLegs(e,e.r,P.ph,.5,e.r*.75,"#2a1c0a");
+    /* arms: raised and shaking while the slam winds up */
+    ctx.strokeStyle=flash?"#fff":"#5a3a1c";ctx.lineWidth=e.r*.4;ctx.lineCap="round";
+    var slamW=e.slam&&e.slam.t<0.8?e.slam.t/0.8:0;
+    var armA=slamW>0?-slamW*.9:Math.sin(P.ph*2)*.35;
+    ctx.beginPath();ctx.moveTo(-e.r*.85,-e.r*.15);ctx.lineTo(-e.r*1.3,-e.r*.15+armA*e.r-(slamW>0?e.r*.35:0));ctx.stroke();
+    ctx.beginPath();ctx.moveTo(e.r*.85,-e.r*.15);ctx.lineTo(e.r*1.3,-e.r*.15+armA*e.r-(slamW>0?e.r*.35:0));ctx.stroke();
+    ctx.fillStyle=flash?"#fff":enGrad(e,0,2,e.r,"#6b4423","#33200c");
     ctx.beginPath();ctx.ellipse(0,2,e.r,e.r*1.05,0,0,7);ctx.fill();
-    ctx.fillStyle="#5a3a1c";ctx.beginPath();ctx.ellipse(-e.r*.85,-e.r*.2,e.r*.42,e.r*.5,0,0,7);ctx.ellipse(e.r*.85,-e.r*.2,e.r*.42,e.r*.5,0,0,7);ctx.fill();
-    ctx.fillStyle="#3a2410";ctx.beginPath();ctx.arc(0,-e.r*.35,e.r*.55,0,7);ctx.fill();
-    ctx.fillStyle="#ff8030";ctx.fillRect(-e.r*.3,-e.r*.5,e.r*.22,6);ctx.fillRect(e.r*.1,-e.r*.5,e.r*.22,6);
+    ctx.strokeStyle="rgba(10,4,20,.85)";ctx.lineWidth=2.4;ctx.stroke();
+    /* shoulders */
+    ctx.fillStyle=flash?"#fff":"#5a3a1c";ctx.beginPath();ctx.ellipse(-e.r*.85,-e.r*.2,e.r*.42,e.r*.5,0,0,7);ctx.ellipse(e.r*.85,-e.r*.2,e.r*.42,e.r*.5,0,0,7);ctx.fill();
+    /* cracked-stone chest */
+    ctx.fillStyle=flash?"#fff":"#3a2410";ctx.beginPath();ctx.arc(0,-e.r*.35,e.r*.55,0,7);ctx.fill();
+    ctx.strokeStyle="rgba(255,176,96,.45)";ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(-e.r*.2,-e.r*.7);ctx.lineTo(-e.r*.05,-e.r*.45);ctx.lineTo(-e.r*.25,-e.r*.25);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(e.r*.15,-e.r*.65);ctx.lineTo(e.r*.05,-e.r*.35);ctx.stroke();
+    /* stone horns */
     ctx.strokeStyle="#ffb060";ctx.lineWidth=3;ctx.lineCap="round";
     ctx.beginPath();ctx.moveTo(-e.r*.5,-e.r*.8);ctx.quadraticCurveTo(-e.r*.9,-e.r*1.4,-e.r*.45,-e.r*1.55);ctx.stroke();
     ctx.beginPath();ctx.moveTo(e.r*.5,-e.r*.8);ctx.quadraticCurveTo(e.r*.9,-e.r*1.4,e.r*.45,-e.r*1.55);ctx.stroke();
+    enEyes(e.r,e.r*.2,-e.r*.44,6,"#ff8030",tt);
+    enRim(e.r,"rgba(255,190,120,.35)",.4);
     if(e.slam&&e.slam.t<0.8){var sp2=e.slam.t/0.8;
       ctx.strokeStyle="rgba(255,176,96,"+(0.3+0.6*sp2)+")";ctx.lineWidth=3;
       ctx.beginPath();ctx.arc(0,0,160*(0.5+0.5*sp2),0,7);ctx.stroke();
@@ -4808,15 +5404,9 @@ function drawEnemy(e){
       ctx.beginPath();ctx.arc(0,0,160*(0.5+0.5*sp2)-8,0,7);ctx.stroke();}
   }
   if(e.type!=="boss"){
+    /* GFX A: shading, outline and rim are now painted per-type inside each branch —
+       only the ambient eye glow remains shared. */
     var er=e.r,ey=e.type==="hexer"?-er*.3:-er*.2;
-    if(e.type==="hexer"){ctx.strokeStyle="rgba(10,4,20,.8)";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,-er-4);ctx.lineTo(er,er);ctx.lineTo(-er,er);ctx.closePath();ctx.stroke();}
-    else{
-      var sg=ctx.createRadialGradient(-er*.38,-er*.45,er*.1,0,0,er*1.08);
-      sg.addColorStop(0,flash?"rgba(255,255,255,.1)":"rgba(255,255,255,.26)");sg.addColorStop(.5,"rgba(0,0,0,0)");sg.addColorStop(1,"rgba(0,0,0,.42)");
-      ctx.fillStyle=sg;ctx.beginPath();if(e.type==="skitter")ctx.ellipse(0,0,er,er*.7,0,0,7);else ctx.arc(0,0,er,0,7);ctx.fill();
-      ctx.strokeStyle="rgba(10,4,20,.8)";ctx.lineWidth=2;ctx.stroke();
-    }
-    if(e.type!=="hexer"){ctx.strokeStyle=flash?"#fff":hexA(aurC,.95);ctx.lineWidth=2;ctx.beginPath();if(e.type==="skitter")ctx.ellipse(0,0,er+1,er*.7+1,0,Math.PI*.85,Math.PI*1.75);else ctx.arc(0,0,er+1,Math.PI*.85,Math.PI*1.75);ctx.stroke();}
     var ec=EN_EYE[e.type]||"#fff";glow(0,ey,er*.8,ec,.6);
   }
   ctx.restore();
@@ -4910,9 +5500,11 @@ function drawWorld(){
       ctx.fillStyle=bg2;ctx.fillRect(bfo.x-26,bfo.y-320,52,320);ctx.restore();
     }
   }
+  drawCorpses(); /* GFX PASS 1 (A): corpses dissolve under living units */
   var es=G.enemies.slice().sort(function(a,b){return a.y-b.y;});
   for(var k=0;k<es.length;k++)drawEnemy(es[k]);
   for(var tr=0;tr<G.trail.length;tr++){var tp=G.trail[tr];ctx.globalAlpha=Math.max(0,.35-tp.t*1.4);ctx.fillStyle="#a78bfa";ctx.beginPath();ctx.arc(tp.x,tp.y,16,0,7);ctx.fill();}ctx.globalAlpha=1;
+  drawProps();
   if(G.portal)drawPortal(G.portal);
   if(G.descent&&G.descent.t<ARRIVE_T)drawDescent(); /* BATCH 2: the descending angel replaces the standing one until touchdown */
   else drawHero();
@@ -4969,8 +5561,8 @@ function drawWorld(){
     ctx.textAlign="center";ctx.font=UF(12,true);
     ctx.fillStyle="rgba(6,3,13,.72)";ctx.fillRect(W/2-190,H-84,380,40);
     ctx.strokeStyle="rgba(90,210,255,.7)";ctx.lineWidth=1.5;ctx.strokeRect(W/2-190,H-84,380,40);
-    ctx.fillStyle="#bfe8ff";fitFont("The gate is sealed. Walk into the portal to PREP.",12,true,360);
-    ctx.fillText("The gate is sealed. Walk into the portal to PREP.",W/2,H-58);
+    ctx.fillStyle="#bfe8ff";fitFont("Gate sealed. Loot freely, then walk into the portal.",12,true,360);
+    ctx.fillText("Gate sealed. Loot freely, then walk into the portal.",W/2,H-58);
   }
 }
 /* HUD PANEL: soft translucent rounded plate so HUD text never fights the live
@@ -6906,14 +7498,14 @@ cv.addEventListener("touchstart",function(e){
         if(potAt(p)){if(drinkPotion())continue; /* BATCH 2b: the potion button — refused taps fall through */ continue;}
         var abL0=abilAt(p);
         if(abL0){if(abL0==="dash"){tryDash();}else if(abL0==="fire"){G.fireTouch=true;}else{castAbility(abL0);}continue;}
-        if(G.portal){beginDescent();continue;} /* BATCH 2 (item 1): any tap steps through the portal */
+
         if(p.x<W*0.42){G.joy.id=e.changedTouches[i].identifier;setJoy(p);}else{G.fireTouch=true;}
       }else{
       if(hitBtn(W-66*UIK,H+BY-66*UIK,60*UIK,60*UIK,p)){G.paused=!G.paused;continue;}
       if(hitBtn(W-130*UIK,H+BY-66*UIK,60*UIK,60*UIK,p)){openChar("play");continue;}
       if(potAt(p)){drinkPotion();continue;} /* BATCH 2b: no-op on portrait (no rect) but wired for symmetry */
       var ab0=abilAt(p);if(ab0){if(ab0==="dash"){tryDash();}else{castAbility(ab0);}continue;}
-      if(G.portal){beginDescent();continue;} /* BATCH 2 (item 1): portrait tap steps through the portal */
+
       var db=G.dashBtn;
       if(Math.sqrt((p.x-db.x)*(p.x-db.x)+(p.y-db.y-BY)*(p.y-db.y-BY))<db.r+10){db.active=true;tryDash();continue;}
       if(p.x<W*0.55){G.joy.id=e.changedTouches[i].identifier;setJoy(p);}else{G.fireTouch=true;}
@@ -6960,7 +7552,7 @@ cv.addEventListener("mousedown",function(e){
       if(hitBtn(W-120,miY3,48,48,p)){openChar("play");return;}
       if(potAt(p)){drinkPotion();return;} /* BATCH 2b: click the potion on LAND too */
       var abM0=abilAt(p);if(abM0){if(abM0==="dash"){tryDash();}else{castAbility(abM0);}return;}
-      if(G.portal){beginDescent();return;} /* BATCH 2: desktop click steps through too */
+
       if(p.x<W*0.42){G.joy.id="mouse";setJoy(p);}
       return;
     }
