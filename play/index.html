@@ -47,7 +47,118 @@ button{font-family:inherit;cursor:pointer}
 </style>
 </head>
 <body>
-<div id="wrap"><canvas id="cv"></canvas><div id="safe"></div><div id="rot">⟳<br>Rotate your phone to play</div></div>
+<div id="wrap"><canvas id="cv"></canvas><div id="safe"></div><div id="rot"><br>Rotate your phone to play</div></div>
+<script>
+/* ===== EMBERFALL ORIGINAL ICON SET (Dec 19 polish) =====
+   Every symbol glyph (arrows, stars, gems, gear marks) is drawn as vector art,
+   never as a system-font character or emoji. canvas fillText is wrapped: icon
+   characters inside any string are replaced inline by a path drawn at the current
+   font size in the current fill colour. */
+(function(){
+  var MAP={"\u2694":"sword","\u26d1":"helm","\u26e8":"chest","\u2b22":"boots","\u25ce":"ring","\u2726":"amulet",
+    "\u2665":"heart","\u2600":"halo","\u27a4":"dash","\u271a":"cross","\u2727":"crit","\u27eb":"chev","\u00bb":"chev",
+    "\u273f":"bloom","\u25b2":"up","\u25bd":"downo","\u25bc":"down","\u25b6":"play","\u275a":"bar","\u2190":"left",
+    "\u2192":"right","\u25c6":"gem","\u25c9":"coin","\u2605":"star","\u25cf":"dot","\u2713":"check","\u21bb":"redo",
+    "\u2692":"hammer","\u2666":"shard","\u27f3":"redo"};
+  var RX=new RegExp("("+Object.keys(MAP).map(function(k){return k;}).join("|")+")");
+  var _ft=CanvasRenderingContext2D.prototype.fillText;
+  function poly(g,pts){g.beginPath();g.moveTo(pts[0],pts[1]);for(var i=2;i<pts.length;i+=2)g.lineTo(pts[i],pts[i+1]);g.closePath();}
+  function ln(g,a,b,c,d){g.beginPath();g.moveTo(a,b);g.lineTo(c,d);g.stroke();}
+  function paint(g,name){ /* unit box: -10..10 */
+    var col=g.fillStyle;g.strokeStyle=col;g.lineCap="round";g.lineJoin="round";g.lineWidth=2.2;
+    switch(name){
+    case "sword":
+      g.lineWidth=3.4;ln(g,-7,7,6,-6);ln(g,7,7,-6,-6);g.lineWidth=2.8;ln(g,-9,3,-3,9);ln(g,9,3,3,9);
+      poly(g,[6,-6,9,-9,9,-5.5]);g.fill();poly(g,[-6,-6,-9,-9,-9,-5.5]);g.fill();break;
+    case "helm":
+      g.beginPath();g.arc(0,0,8.5,Math.PI,0);g.lineTo(8.5,8);g.lineTo(-8.5,8);g.closePath();
+      g.rect(-6,0.5,12,2.6);g.fill("evenodd");poly(g,[-1.2,-9,1.2,-9,1.2,-1,-1.2,-1]);g.fill();break;
+    case "chest":
+      poly(g,[-8.5,-8,8.5,-8,8.5,1.5,0,9.5,-8.5,1.5]);poly(g,[0,-4.5,4,0,0,5,-4,0]);
+      g.beginPath();g.moveTo(-8.5,-8);g.lineTo(8.5,-8);g.lineTo(8.5,1.5);g.lineTo(0,9.5);g.lineTo(-8.5,1.5);g.closePath();
+      g.moveTo(0,-4.5);g.lineTo(-4,0);g.lineTo(0,5);g.lineTo(4,0);g.closePath();g.fill("evenodd");break;
+    case "boots":
+      poly(g,[-5.5,-9,2.5,-9,2.5,1,9,4.5,9,9,-5.5,9]);g.fill();
+      g.fillStyle="rgba(0,0,0,.35)";g.fillRect(-5.5,5.5,14.5,1.6);g.fillStyle=col;break;
+    case "ring":
+      g.lineWidth=2.8;g.beginPath();g.arc(0,2.5,6,0,7);g.stroke();
+      poly(g,[0,-9.5,3.4,-6,0,-2.5,-3.4,-6]);g.fill();break;
+    case "amulet":
+      g.lineWidth=2.6;g.beginPath();g.moveTo(-8,-9);g.lineTo(0,-1.5);g.lineTo(8,-9);g.stroke();
+      poly(g,[0,-3,5.5,3.5,0,10,-5.5,3.5]);g.fill();
+      g.fillStyle="rgba(0,0,0,.3)";poly(g,[0,-0.5,2.6,3.5,0,7,-2.6,3.5]);g.fill();g.fillStyle=col;break;
+    case "heart":
+      g.beginPath();g.moveTo(0,8.5);g.bezierCurveTo(-13,-1,-6,-11,0,-4);g.bezierCurveTo(6,-11,13,-1,0,8.5);g.fill();break;
+    case "halo":
+      g.lineWidth=2.4;g.beginPath();g.arc(0,0,4.4,0,7);g.stroke();g.lineWidth=2;
+      for(var i=0;i<8;i++){var a=i*Math.PI/4;ln(g,Math.cos(a)*6.8,Math.sin(a)*6.8,Math.cos(a)*9.5,Math.sin(a)*9.5);}break;
+    case "dash":
+      poly(g,[-9,-5,1,-5,1,-9,9.5,0,1,9,1,5,-9,5]);g.fill();break;
+    case "cross":
+      poly(g,[-3,-9,3,-9,3,-3,9,-3,9,3,3,3,3,9,-3,9,-3,3,-9,3,-9,-3,-3,-3]);g.fill();break;
+    case "crit":
+      poly(g,[0,-10,2.4,-2.4,10,0,2.4,2.4,0,10,-2.4,2.4,-10,0,-2.4,-2.4]);g.fill();break;
+    case "chev":
+      g.lineWidth=2.6;g.beginPath();g.moveTo(-8,-7);g.lineTo(-1,0);g.lineTo(-8,7);g.stroke();
+      g.beginPath();g.moveTo(1,-7);g.lineTo(8,0);g.lineTo(1,7);g.stroke();break;
+    case "bloom":
+      for(var p=0;p<5;p++){var b=p*Math.PI*2/5-Math.PI/2;g.beginPath();g.arc(Math.cos(b)*5.2,Math.sin(b)*5.2,3.6,0,7);g.fill();}
+      g.fillStyle="rgba(0,0,0,.35)";g.beginPath();g.arc(0,0,2.2,0,7);g.fill();g.fillStyle=col;break;
+    case "up": poly(g,[0,-8,9,7,-9,7]);g.fill();break;
+    case "down": poly(g,[0,8,9,-7,-9,-7]);g.fill();break;
+    case "downo": g.lineWidth=2.2;poly(g,[0,7,8,-6,-8,-6]);g.stroke();break;
+    case "play": poly(g,[-6,-9,9,0,-6,9]);g.fill();break;
+    case "bar": g.fillRect(-4,-8.5,8,17);break;
+    case "left":
+      g.lineWidth=2.6;ln(g,8,0,-8,0);g.beginPath();g.moveTo(-1.5,-6.5);g.lineTo(-8,0);g.lineTo(-1.5,6.5);g.stroke();break;
+    case "right":
+      g.lineWidth=2.6;ln(g,-8,0,8,0);g.beginPath();g.moveTo(1.5,-6.5);g.lineTo(8,0);g.lineTo(1.5,6.5);g.stroke();break;
+    case "gem":
+      poly(g,[0,-9.5,8,-2,0,9.5,-8,-2]);g.fill();
+      g.strokeStyle="rgba(0,0,0,.42)";g.lineWidth=1.2;ln(g,-8,-2,8,-2);ln(g,-3,-2,0,-9.5);ln(g,3,-2,0,-9.5);ln(g,-3,-2,0,9.5);ln(g,3,-2,0,9.5);break;
+    case "coin":
+      g.beginPath();g.arc(0,0,8.8,0,7);g.arc(0,0,6,0,7,true);g.fill("evenodd");
+      g.beginPath();g.arc(0,0,3.3,0,7);g.fill();break;
+    case "star":
+      g.beginPath();for(var s=0;s<10;s++){var r=s%2?4:10,t=s*Math.PI/5-Math.PI/2;g.lineTo(Math.cos(t)*r,Math.sin(t)*r);}g.closePath();g.fill();break;
+    case "dot": g.beginPath();g.arc(0,0,5.5,0,7);g.fill();break;
+    case "check":
+      g.lineWidth=3;g.beginPath();g.moveTo(-8,0.5);g.lineTo(-2.5,6.5);g.lineTo(8.5,-7);g.stroke();break;
+    case "redo":
+      g.lineWidth=2.6;g.beginPath();g.arc(0,0,7,-Math.PI*0.2,Math.PI*1.35);g.stroke();
+      poly(g,[6.2,-9,10,-1.5,2,-3]);g.fill();break;
+    case "hammer":
+      g.lineWidth=3;ln(g,-7,8,3,-2);g.fillRect(-1,-9,11,6.5);
+      g.fillStyle="rgba(0,0,0,.25)";g.fillRect(-1,-4.2,11,1.6);g.fillStyle=col;break;
+    case "shard": poly(g,[0,-8,5.5,0,0,8,-5.5,0]);g.fill();break;
+    }
+  }
+  function drawIcon(g,name,cx,cy,fs){g.save();g.translate(cx,cy);var k=fs/22;g.scale(k,k);paint(g,name);g.restore();}
+  window.drawIcon=drawIcon;
+  CanvasRenderingContext2D.prototype.fillText=function(txt,x,y,mw){
+    if(typeof txt!=="string"||!RX.test(txt))return _ft.call(this,txt,x,y,mw);
+    var fm=/(\d+(?:\.\d+)?)px/.exec(this.font),fs=fm?parseFloat(fm[1]):16;
+    var parts=txt.split(RX),w=[],tot=0,i,sg;
+    for(i=0;i<parts.length;i++){sg=parts[i];
+      if(!sg){w.push(0);continue;}
+      if(MAP[sg]){w.push(sg==="\u275a"?fs*0.55:fs*1.0);}else{w.push(this.measureText(sg).width);}
+      tot+=w[i];}
+    var al=this.textAlign,bl=this.textBaseline,sx=x;
+    if(al==="center")sx=x-tot/2;else if(al==="right"||al==="end")sx=x-tot;
+    var cyoff=bl==="middle"?0:(bl==="top"||bl==="hanging")?fs*0.5:(bl==="bottom"||bl==="ideographic")?-fs*0.5:-fs*0.34;
+    this.textAlign="left";
+    var cur=sx;
+    for(i=0;i<parts.length;i++){sg=parts[i];
+      if(sg){
+        if(MAP[sg]){drawIcon(this,MAP[sg],cur+w[i]/2,y+cyoff,fs);}
+        else _ft.call(this,sg,cur,y);
+      }
+      cur+=w[i];}
+    this.textAlign=al;
+  };
+})();
+
+</script>
 <script>
 "use strict";
 /* ============================================================
@@ -5389,7 +5500,7 @@ function drawLobby(){
   ctx.strokeStyle="rgba(196,181,253,.4)";ctx.lineWidth=1;ctx.stroke();
   ctx.restore();
   ctx.fillStyle="#e8dff5";ctx.font="18px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(s.name+" — "+s.desc,W/2,390);
-  ctx.fillStyle="#c4b5fd";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("CLASS: "+KLASSES[klassNow()].name,W/2,414); /* B4 A1 */
+  ctx.fillStyle="#c4b5fd";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";/* class shown by picker */ /* B4 A1 */
   // stats
   ctx.save();
   ctx.fillStyle="rgba(10,6,22,.72)";
@@ -5425,9 +5536,9 @@ function drawLobby(){
   celestialBtn(W/2+180,770,165,54,"★ ACH ("+achCount()+")"); /* BATCH 3 (B7): desktop third column */
   ctx.textAlign="center";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";ctx.fillStyle="#8b7bb8";
   ctx.fillStyle="#b8a8d8";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";
-  ctx.fillText("The Rift has no bottom. Seal gate after gate — each Warden wakes stronger.",W/2,830);
+  ctx.fillText("The Rift has no bottom. Seal gate after gate — each Warden wakes stronger.",W/2,836);
   /* BATCH 2: the craft bench is on the lobby now */
-  bigBtn(W/2-170,842,340,50,"⚒ CRAFT BENCH  (B)");
+  bigBtn(W/2-170,848,340,46,"⚒ CRAFT BENCH  (B)");
 }
 /* ---------- Skill tree screen ---------- */
 function talRows(){var r=[];for(var i=0;i<TALENTS.length;i++)if(TALENTS[i].tab===TAL_TAB)r.push(TALENTS[i]);return r;}
@@ -7111,6 +7222,34 @@ function drawTransition(){
     ctx.fillStyle=gd;ctx.fillRect(sx,0,sw2,H);
   } else if(TRANS.t<=0.01) TRANS._sw=0;
 }
+/* ===== LIGHT PASS (Dec 19) ===== */
+var _dwBase=drawWorld,_vigC=null,_vigW=0,_vigH=0;
+drawWorld=function(){
+  _dwBase();
+  if(typeof G==="undefined"||!G||!G.hero)return;
+  var tt=G.t||0,w=ctx.canvas.width,hh=ctx.canvas.height,i;
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);
+  /* drifting ember dust (cheap squares), parallax with the camera */
+  ctx.globalCompositeOperation="lighter";
+  for(i=0;i<22;i++){
+    var sd=i*97.13,px=((sd*7.7+tt*(8+i%5*3)-G.cam.x*(.25+i%4*.1))%w+w)%w,
+        py=((sd*3.1-tt*(14+i%6*4)-G.cam.y*(.25+i%4*.1))%hh+hh)%hh,
+        r=2+(i%3);
+    ctx.globalAlpha=.3+.25*Math.sin(tt*2+i);
+    ctx.fillStyle=i%2?"#ffb066":"#ff8a4a";
+    ctx.fillRect(px,py,r,r);
+  }
+  ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";
+  /* soft edge vignette, rendered once and reused */
+  if(!_vigC||_vigW!==w||_vigH!==hh){
+    _vigC=document.createElement("canvas");_vigC.width=w;_vigC.height=hh;_vigW=w;_vigH=hh;
+    var q=_vigC.getContext("2d"),vg=q.createRadialGradient(w/2,hh/2,Math.min(w,hh)*.42,w/2,hh/2,Math.max(w,hh)*.75);
+    vg.addColorStop(0,"rgba(4,2,10,0)");vg.addColorStop(1,"rgba(4,2,10,.45)");
+    q.fillStyle=vg;q.fillRect(0,0,w,hh);
+  }
+  ctx.drawImage(_vigC,0,0);
+  ctx.restore();
+};
 function frame(now){
   var dt=Math.min(.05,(now-last)/1000);last=now;fxWatch(dt);
   transitionTick(dt); /* BATCH 3 (C9) */
