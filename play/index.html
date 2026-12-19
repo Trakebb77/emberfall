@@ -1360,7 +1360,12 @@ function drawLandArc(h,dashCdT){
 /* Damage that also handles the kill, used by abilities. */
 function hitEnemy(e,dmg,col,dt){ /* BATCH 4 (B2): dmg is FINAL; dt is the optional damage type */
   if(dmg>0)applyDtype(e,dt,dmg); /* effects apply even if the number itself is 0 after resist */
-  e.hp-=dmg;e.hitT=.12;if(fmt(dmg)!=="0")floatText(e.x,e.y-e.r-6,fmt(dmg),col||dtCol(dt||"physical"));
+  e.hp-=dmg;e.hitT=.12;e.squashT=.12; /* BATCH 5: squash on hit */
+  if(dmg>0){ /* BATCH 5 (S2): impact spark; shake + hit-stop scale with the damage dealt */
+    G.shake=Math.max(G.shake||0,Math.min(9,1.5+dmg/30));
+    G.hitStop=Math.max(G.hitStop||0,Math.min(.07,.015+dmg/1200));
+    if(G.fx.length<120)G.fx.push({k:"spark",x:e.x,y:e.y,a:rand(0,6.28),t:0,life:.18,col:col||dtCol(dt||"physical"),n:Math.min(7,3+Math.floor(dmg/60)),all:1});}
+  if(fmt(dmg)!=="0")floatText(e.x,e.y-e.r-6,fmt(dmg),col||dtCol(dt||"physical"));
   if(e.hp<=0){var i=G.enemies.indexOf(e);if(i>=0)G.enemies.splice(i,1);killEnemy(e);}
 }
 function castAbility(id){
@@ -1549,6 +1554,7 @@ function applyDtype(e,dt,dmg,src){
 }
 function dtypeFx(e,dt){
   dt=dtIs(dt);
+  if(G.parts.length>=MAXPARTS)return; /* BATCH 5 (S5): status particles are pure garnish — skip under load */
   if(dt==="fire")G.parts.push({x:e.x+rand(-8,8),y:e.y+rand(-10,2),vx:rand(-14,14),vy:-rand(24,60),life:.5,col:"#ff8a3a"});
   else if(dt==="frost")G.parts.push({x:e.x+rand(-10,10),y:e.y+rand(-10,6),vx:0,vy:0,life:.5,col:"#bfe8ff",star:1});
   else if(dt==="lightning")G.parts.push({x:e.x,y:e.y-rand(30,70),vx:0,vy:-40,life:.3,col:"#e7e3ff"});
@@ -1799,6 +1805,8 @@ var BOSS_STYLES=[
 ];
 function spawnBoss(){
   G.bossSpawned=true;SFX.boss();
+  G.bossIntro=1.0; /* BATCH 5 (S1): entrance flourish — expanding rings, a shock, shake */
+  G.shake=Math.max(G.shake||0,10);
   if(perm("revival")>0)G.reviveLeft+=perm("revival"); /* BATCH 2 item 4: Second Advent */
   /* DIFFICULTY FLATTEN (Dec 18): old boss HP was Math.pow(1.55,a-1) — the gate-20 boss
      had ~3.8M HP while a play-through hero fields ~10k DPS: an impassable wall. New:
@@ -1971,7 +1979,9 @@ function drawBossBody(e,flash){
 }
 
 /* ---------- Particles / floats ---------- */
-function burst(x,y,col,n,sp){for(var i=0;i<n;i++){var a=rand(0,Math.PI*2),s=rand(.3,1)*(sp||160);G.parts.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rand(.3,.7),col:col});}}
+var MAXPARTS=260; /* BATCH 5 (S5): hard cap — burst() drops the tail so heavy fights stay 60fps */
+function burst(x,y,col,n,sp){for(var i=0;i<n;i++){if(G.parts.length>=MAXPARTS)break; /* BATCH 5 (S5): hard stop at the cap — the old i%2 thinning still drifted past it under kill churn */
+  var a=rand(0,Math.PI*2),s=rand(.3,1)*(sp||160);G.parts.push({x:x,y:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rand(.3,.7),col:col});}}
 function floatText(x,y,txt,col){
   if(/^\+\d+g$/.test(txt)){x+=30;y+=4;col="#ffe9a8";}
   /* word messages (pickups, upgrades, gold, gems) stack upward instead of printing on top of each other; damage numbers stay put */
@@ -1980,7 +1990,21 @@ function floatText(x,y,txt,col){
       for(var q=0;q<G.floats.length;q++){var o=G.floats[q];if(o.life>0.15&&Math.abs(o.x-x)<170&&Math.abs(o.y-y)<18&&/[A-Za-z▲]/.test(o.txt)){clash=true;break;}}
       if(!clash)break;y-=19;}
   }
-  if(!/[A-Za-z▲]/.test(txt)){var nb=0;for(var fq=0;fq<G.floats.length;fq++){var fo=G.floats[fq];if(fo.life>.45&&Math.abs(fo.x-x)<28&&Math.abs(fo.y-y)<20)nb++;}x+=(nb%2?1:-1)*Math.ceil(nb/2)*18;y-=nb*4;}
+  if(!/[A-Za-z▲]/.test(txt)){ /* BATCH 5 (S2): damage numbers claim clear space — spiral offsets until no live neighbour */
+    var nb=0;for(var fq=0;fq<G.floats.length;fq++){var fo=G.floats[fq];if(fo.life>.45&&Math.abs(fo.x-x)<28&&Math.abs(fo.y-y)<20)nb++;}
+    var tryI=0,ox=0,oy=0;
+    while(tryI<40){var clash2=false;
+      for(var fq2=0;fq2<G.floats.length;fq2++){var fo2=G.floats[fq2];
+        if(fo2.word||fo2.gold||/[A-Za-z▲]/.test(fo2.txt))continue;
+        if(fo2.life>.30&&Math.abs(fo2.x-(x+ox))<52&&Math.abs(fo2.y-(y+oy))<19){clash2=true;break;}}
+      if(!clash2)break;tryI++;
+      if(tryI<=14){
+        var spiral=[[-20,0],[20,0],[0,-17],[-38,-9],[38,-9],[-18,-26],[18,-26],[0,-34],[-52,0],[52,0],[-36,-26],[36,-26],[0,-46],[-58,-14]][tryI-1];ox=spiral[0];oy=spiral[1];}
+      else{ /* BATCH 5 (S2b): table exhausted — golden-angle spiral outward, x stretched
+              because horizontal clearance (52) is wider than vertical (19) */
+        var ga=tryI*2.399963,rx=58+(tryI-14)*11,ry=22+(tryI-14)*4.5;
+        ox=Math.round(Math.cos(ga)*rx);oy=-Math.round(Math.sin(ga)*ry);}}
+    x+=ox;y+=oy;}
   var isDmg=!/[A-Za-z▲]/.test(txt)&&!/^\+\d+g$/.test(txt)&&!/!$/.test(txt);
   if(isDmg){var cnt=0;for(var fc=G.floats.length-1;fc>=0;fc--){if(!G.floats[fc].crit&&!G.floats[fc].gold&&!G.floats[fc].word&&++cnt>9)G.floats.splice(fc,1);}}
   G.floats.push({x:x,y:y,txt:txt,col:col||"#fff",life:/[A-Za-z▲]/.test(txt)?1.6:(isDmg?.75:1),age:0,crit:/!$/.test(txt),gold:/^\+\d+g$/.test(txt),word:/[A-Za-z▲]/.test(txt)&&!/^\+\d+g$/.test(txt)});
@@ -2124,6 +2148,12 @@ function killEnemy(e){
   var g=Math.round(irand(e.gold[0],e.gold[1])*zoneMod(G.area).gold*(1+tal("gold"))*(G.modGold||1));G.goldRun+=g;
   var xpMul=(G.modXp||1); /* FIX (Dec 18): this multiplier was computed but never applied — TREASURE's +50% XP did nothing */
   burst(e.x,e.y,e.boss?"#ffd700":"#c4b5fd",e.boss?40:16);G.fx.push({k:"ring",x:e.x,y:e.y,r:e.boss?150:e.r*3.2,t:0,life:e.boss?.5:.28,col:EN_COL[e.type]||"#c4b5fd"});G.fx.push({k:"spark",x:e.x,y:e.y,a:rand(0,6.28),t:0,life:.3,col:"#ffffff",n:e.boss?16:8,all:1});
+  /* BATCH 5 (S1): death burst tuned per enemy kind — colour + shape, cheap capped particles */
+  if(!e.boss&&G.parts.length<MAXPARTS){var dcol=EN_COL[e.type]||"#c4b5fd";
+    var dn=e.type==="brute"||e.type==="colossus"?18:(e.type==="wisp"||e.type==="weeper"?8:12);
+    burst(e.x,e.y,dcol,dn,e.type==="bomber"?300:190);
+    for(var dp=0;dp<Math.min(6,dn>>1);dp++)G.parts.push({x:e.x,y:e.y,vx:rand(-60,60),vy:-rand(60,180),life:rand(.4,.7),col:dcol,up:1});
+  }
   floatText(e.x,e.y-16,"+"+g+"g","#ffd700");
   // XP shards split for magnet feel
   var n=e.boss?8:Math.max(1,Math.ceil(e.xp/5));
@@ -2374,6 +2404,7 @@ function tryDash(){
 }
 function update(dt){
   if(!G||G.paused)return;
+  if(G.parts.length>MAXPARTS)G.parts.splice(0,G.parts.length-MAXPARTS); /* LEAD FIX: cap at the very top so it holds in every state (level-up screens return early below) */
   G.t+=dt;G.shake=Math.max(0,G.shake-dt*30);G.flash=Math.max(0,G.flash-dt*2);
   if(G.bannerT>0)G.bannerT-=dt;
   questGoldPoll();
@@ -2457,18 +2488,22 @@ function update(dt){
 
   /* --- enemies --- */
   for(var i=G.enemies.length-1;i>=0;i--){
-    var e=G.enemies[i];e.hitT=Math.max(0,e.hitT-dt);e.wob+=dt*4;
+    var e=G.enemies[i];e.hitT=Math.max(0,e.hitT-dt);if(e.squashT)e.squashT=Math.max(0,e.squashT-dt);e.wob+=dt*4;
     /* BATCH 4 (B2): damage-type statuses — burn ticks twice, frost slows movement */
     if(e.burn>0){e.burn-=dt;e.burnT=(e.burnT||0)+dt;
-      if(Math.random()<dt*6)G.parts.push({x:e.x+rand(-8,8),y:e.y-rand(0,12),vx:rand(-10,10),vy:-rand(30,60),life:.4,col:"#ff8a3a"});
+      if(G.parts.length<MAXPARTS&&Math.random()<dt*6)G.parts.push({x:e.x+rand(-8,8),y:e.y-rand(0,12),vx:rand(-10,10),vy:-rand(30,60),life:.4,col:"#ff8a3a"});
       if(e.burnT>=.7){e.burnT=0;hitEnemy(e,e.burnD||0,dtCol("fire"));}}
     if(e.slowT>0){e.slowT-=dt;if(e.slowT<=0){e.slowT=0;e.slow=0;}}
     if(e.slow>0){e._spBak=e.sp;e.sp=e.sp*(1-e.slow);
-      if(Math.random()<dt*2)G.parts.push({x:e.x+rand(-12,12),y:e.y+rand(-12,8),vx:0,vy:0,life:.5,col:"#bfe8ff",star:1});}
+      if(G.parts.length<MAXPARTS&&Math.random()<dt*2)G.parts.push({x:e.x+rand(-12,12),y:e.y+rand(-12,8),vx:0,vy:0,life:.5,col:"#bfe8ff",star:1});}
     var d=dist(e,h),a=angTo(e,h);
     var kbx=0,kby=0;
     if(e.knock){e.x+=e.knock.x*dt;e.y+=e.knock.y*dt;e.knock.x*=Math.pow(.001,dt);e.knock.y*=Math.pow(.001,dt);if(Math.abs(e.knock.x)<4)e.knock=null;}
     if(e.boss){
+      if(G.bossIntro>0){ /* BATCH 5 (S1): the flourish only lasts its second, then hands control back */
+        G.bossIntro-=dt;
+        if(G.bossIntro>0){e.hitT=.05;continue;}
+      }
       var skip=bossAttack(e,h,d,a,dt);
       if(!skip){if(d>200){e.x+=Math.cos(a)*e.sp*dt;e.y+=Math.sin(a)*e.sp*dt;}else{e.x+=Math.cos(a+1.57)*e.sp*.5*dt;e.y+=Math.sin(a+1.57)*e.sp*.5*dt;}}
     } else if(e.ranged&&d<290&&d>170){
@@ -2620,6 +2655,7 @@ function update(dt){
     }
   }
   /* --- fx --- */
+  if(G.parts.length>MAXPARTS)G.parts.splice(0,G.parts.length-MAXPARTS); /* LEAD FIX: hard cap for every source (cinder, muzzle, footsteps, pickups push unguarded): drop the oldest */
   for(var p=G.parts.length-1;p>=0;p--){var pt=G.parts[p];pt.x+=pt.vx*dt;pt.y+=pt.vy*dt;pt.vx*=.94;pt.vy*=.94;pt.life-=dt;if(pt.life<=0)G.parts.splice(p,1);}
   for(var f=G.floats.length-1;f>=0;f--){var fl=G.floats[f];fl.y-=(fl.crit?54:fl.gold?26:36)*dt;if(fl.gold)fl.x+=14*dt;fl.life-=dt;fl.age=(fl.age||0)+dt;if(fl.life<=0)G.floats.splice(f,1);}
 }
@@ -3167,6 +3203,13 @@ function decorateFloor(f,d){
   for(var m=0;m<26;m++){var mx=hash1(m*6.1+2)*2400,my=hash1(m*4.7+5)*1800,mr=120+hash1(m)*220;
     var mg=f.createRadialGradient(mx,my,10,mx,my,mr);mg.addColorStop(0,m%2?"rgba(255,255,255,"+(dark?.05:.035)+")":"rgba(0,0,0,"+(dark?.035:.14)+")");mg.addColorStop(1,"rgba(0,0,0,0)");
     f.fillStyle=mg;f.beginPath();f.arc(mx,my,mr,0,7);f.fill();}
+    /* BATCH 5 (S3): soft light pools — tinted windows of light scattered over the room,
+       baked into the floor cache so they cost nothing per frame */
+    var poolCol={choir:"255,225,170",drowned:"120,230,235",gilded:"255,215,120","static":"190,200,255",stair:"255,170,110",source:"255,245,220",frost:"190,225,255",bog:"170,255,150",void:"200,170,255"}[d]||"255,235,200";
+    for(var lp=0;lp<12;lp++){var lx=hash1(lp*9.13+40)*2400,ly=hash1(lp*7.31+17)*1800,lr=90+hash1(lp*3.7)*150;
+      var lg=f.createRadialGradient(lx,ly,6,lx,ly,lr);
+      lg.addColorStop(0,"rgba("+poolCol+",.10)");lg.addColorStop(.6,"rgba("+poolCol+",.04)");lg.addColorStop(1,"rgba(0,0,0,0)");
+      f.fillStyle=lg;f.beginPath();f.ellipse(lx,ly,lr,lr*.62,hash1(lp)*3,0,7);f.fill();}
 }
 function floorFor(th){
   if(FLOOR_CACHE[th.decor])return FLOOR_CACHE[th.decor];
@@ -4529,6 +4572,8 @@ function drawEnemy(e){
     ctx.beginPath();ctx.arc(0,0,e.r+4+(0.9-e.warp)*40,0,7);ctx.stroke();
     ctx.globalAlpha=Math.max(0.15,1-e.warp);}
   if(e.type!=="boss")ctx.scale(1.15,1.15);
+  /* BATCH 5 (S1): impact squash — pop wide and flat for a blink after a hit */
+  if(e.squashT>0){var sq=e.squashT/.12;ctx.translate(0,e.r*.15*sq);ctx.scale(1+.16*sq,1-.16*sq);}
   var aurA=e.type==="boss"?.55:.30,aurC=e.type==="boss"?"#ff5a5a":(EN_COL[e.type]||"#ff7ab0");
   if(G.enemies.length<26||e.type==="boss")glow(0,0,e.r*(e.type==="boss"?2.6:2.1),aurC,aurA*(.85+.15*Math.sin((G?G.t:0)*4+e.x)));
   ctx.fillStyle="rgba(0,0,0,.5)";ctx.beginPath();ctx.ellipse(0,e.r*.85,e.r*1.0,e.r*.38,0,0,7);ctx.fill();
@@ -4742,6 +4787,18 @@ function drawWorld(){
     if(it.slot!=="gem"&&it.tierIdx>=1)lootLabel(it,ty);
     ctx.fillStyle=it.col;ctx.fillText(it.slot==="gem"?"":SLOT_ICON[it.slot],it.x,it.y+26);
   }
+  if(G.bossIntro>0){ /* BATCH 5 (S1): boss entrance flourish — telegraph rings + shock column at the spawn */
+    var bfo=null;for(var bf0=0;bf0<G.enemies.length;bf0++)if(G.enemies[bf0].boss){bfo=G.enemies[bf0];break;}
+    if(bfo){var bi=1-G.bossIntro,fc=bfo.bcol||"#ff5a5a";
+      for(var brn=0;brn<3;brn++){var bp=Math.min(1,bi*1.6-brn*.18);if(bp<=0||bp>=1)continue;
+        ctx.strokeStyle=hexA(fc,(1-bp)*.8);ctx.lineWidth=(3-brn*1)*bp+1;
+        ctx.beginPath();ctx.arc(bfo.x,bfo.y,20+bp*(150+brn*60),0,7);ctx.stroke();}
+      ctx.save();ctx.globalCompositeOperation="lighter";
+      var bg2=ctx.createLinearGradient(bfo.x,bfo.y-320,bfo.x,bfo.y);
+      bg2.addColorStop(0,"rgba(0,0,0,0)");bg2.addColorStop(1,hexA(fc,(1-bi)*.5));
+      ctx.fillStyle=bg2;ctx.fillRect(bfo.x-26,bfo.y-320,52,320);ctx.restore();
+    }
+  }
   var es=G.enemies.slice().sort(function(a,b){return a.y-b.y;});
   for(var k=0;k<es.length;k++)drawEnemy(es[k]);
   for(var tr=0;tr<G.trail.length;tr++){var tp=G.trail[tr];ctx.globalAlpha=Math.max(0,.35-tp.t*1.4);ctx.fillStyle="#a78bfa";ctx.beginPath();ctx.arc(tp.x,tp.y,16,0,7);ctx.fill();}ctx.globalAlpha=1;
@@ -4765,6 +4822,9 @@ function drawWorld(){
     /* BATCH 3 (B3): feathers draw as small quills; all enemy shots get a saturated
        dark rim + bright core so they read on pale floors. */
     var ecol=eb.feather?"#ff4d6a":"#5affb0", ebg=eb.feather?"#3a0d1a":"#0c3a28";
+    /* BATCH 5 (S2): enemy shots keep a short additive trail behind them */
+    if(G.eBullets.length<=40){ctx.save();ctx.globalCompositeOperation="lighter";ctx.lineCap="round";
+      ctx.strokeStyle=hexA(ecol,.45);ctx.lineWidth=eb.r*1.2;ctx.beginPath();ctx.moveTo(eb.x-eb.vx*.05,eb.y-eb.vy*.05);ctx.lineTo(eb.x,eb.y);ctx.stroke();ctx.restore();}
     glow(eb.x,eb.y,eb.r*3.4,ecol,.85);
     if(eb.feather){var fa2=Math.atan2(eb.vy,eb.vx);
       ctx.save();ctx.translate(eb.x,eb.y);ctx.rotate(fa2);
@@ -5467,7 +5527,13 @@ function handleTalentTap(p){
 }
 function bigBtn(x,y,w,h,label,primary){
   ctx.fillStyle=primary?"#6d28d9":"rgba(139,92,246,.2)";
-  ctx.fillRect(x,y,w,h);ctx.strokeStyle=primary?"#ffd700":"#8b5cf6";ctx.lineWidth=2;ctx.strokeRect(x,y,w,h);
+  ctx.fillRect(x,y,w,h);
+  /* BATCH 5 (S4): same framed treatment as mBtn */
+  var bgd=ctx.createLinearGradient(0,y,0,y+h);
+  bgd.addColorStop(0,"rgba(255,255,255,.15)");bgd.addColorStop(.2,"rgba(255,255,255,.04)");bgd.addColorStop(1,"rgba(0,0,0,.18)");
+  ctx.fillStyle=bgd;ctx.fillRect(x,y,w,h);
+  ctx.strokeStyle=primary?"#ffd700":"#8b5cf6";ctx.lineWidth=2;ctx.strokeRect(x,y,w,h);
+  btnPulse(x,y,w,h); /* BATCH 5 (S4): press pulse if this button was just tapped */
   ctx.fillStyle="#fff";ctx.font="bold 18px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
   ctx.fillText(label,x+w/2,y+h/2+1);ctx.textBaseline="alphabetic";
 }
@@ -5849,7 +5915,13 @@ function rrect(x,y,w,h,r){ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x,y,w,h
 function mBtn(x,y,w,h,label,o){
   o=o||{};
   rrect(x,y,w,h,14);ctx.fillStyle=o.fill||"#6d28d9";ctx.fill();
+  /* BATCH 5 (S4): inner top highlight + bottom shade, so buttons read as framed plates, not flat fills */
+  ctx.save();rrect(x,y,w,h,14);ctx.clip();
+  var mg=ctx.createLinearGradient(0,y,0,y+h);
+  mg.addColorStop(0,"rgba(255,255,255,.16)");mg.addColorStop(.2,"rgba(255,255,255,.04)");mg.addColorStop(1,"rgba(0,0,0,.18)");
+  ctx.fillStyle=mg;ctx.fillRect(x,y,w,h);ctx.restore();
   ctx.strokeStyle=o.stroke||"#a78bfa";ctx.lineWidth=o.on?4:2.5;rrect(x,y,w,h,14);ctx.stroke();
+  btnPulse(x,y,w,h); /* BATCH 5 (S4): press pulse if this button was just tapped */
   fitFont(label,o.size||14,true,w-24);
   ctx.fillStyle=o.col||"#fff";ctx.textAlign="center";ctx.textBaseline="middle";
   ctx.fillText(label,x+w/2,y+h/2+1);ctx.textBaseline="alphabetic";
@@ -6706,6 +6778,7 @@ function setJoy(p){
 }
 cv.addEventListener("touchstart",function(e){
   e.preventDefault();ac();
+  tapFx(toLogical(e.changedTouches[0])); /* BATCH 5 (S4) */
   if(STATE==="shop"){shopDragStart(toLogical(e.changedTouches[0]));}
   if(STATE==="achievements"){achDragStart(toLogical(e.changedTouches[0]));} /* LEAD FIX: touch never started the drag, so the list could not scroll on a phone */
   if(!G){handleTap(toLogical(e.changedTouches[0]));return;}
@@ -6764,6 +6837,7 @@ cv.addEventListener("touchend",function(e){ /* BATCH 3 (B7): achievements drag e
 cv.addEventListener("mousedown",function(e){
   e.preventDefault();ac();
   var p=toLogical(e);
+  tapFx(p); /* BATCH 5 (S4) */
   if(STATE==="shop"){shopDragStart(p);}
   if(STATE==="achievements"){achDragStart(p);} /* BATCH 3 (B7) */
   if(!G){handleTap(p);return;}
@@ -6890,7 +6964,28 @@ function handlePauseTap(p){
   if(hitBtn(W/2-170,H/2+64,340,58,py)){G.chronFrom="play";STATE="chronicle";return;}
   if(hitBtn(W/2-170,H/2+136,340,58,py)){abandonRun();return;}
 }
+/* BATCH 5 (S4): tap ripples — every touch/click pops a short ring so buttons feel alive */
+var TAPFX=[];
+var BTNP=null; /* BATCH 5 (S4): last tap point + age — buttons drawn under a fresh tap get a press pulse */
+function tapFx(p){if(TAPFX.length<8)TAPFX.push({x:p.x,y:p.y,t:0});BTNP={x:p.x,y:p.y,t:0};}
+function btnPulse(x,y,w,h){
+  if(!BTNP||BTNP.t>0.22)return;
+  if(BTNP.x<x||BTNP.x>x+w||BTNP.y<y||BTNP.y>y+h)return;
+  var k=1-BTNP.t/0.22;
+  ctx.save();rrect(x,y,w,h,14);ctx.clip();
+  var g=ctx.createRadialGradient(BTNP.x,BTNP.y,2,BTNP.x,BTNP.y,Math.max(w,h)*0.7);
+  g.addColorStop(0,"rgba(255,255,255,"+(0.28*k)+")");g.addColorStop(1,"rgba(255,255,255,0)");
+  ctx.fillStyle=g;ctx.fillRect(x,y,w,h);ctx.restore();
+}
+function drawTapFx(dt){
+  for(var i=TAPFX.length-1;i>=0;i--){var r=TAPFX[i];r.t+=dt;if(r.t>.35){TAPFX.splice(i,1);continue;}
+    var k=r.t/.35;ctx.save();ctx.globalAlpha=(1-k)*.5;ctx.strokeStyle="#fff";ctx.lineWidth=2.5*(1-k)+.5;
+    ctx.beginPath();ctx.arc(r.x,r.y,4+k*26,0,7);ctx.stroke();
+    ctx.globalAlpha=(1-k)*.14;ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(r.x,r.y,3+k*22,0,7);ctx.fill();ctx.restore();}
+  if(BTNP){BTNP.t+=dt;if(BTNP.t>0.22)BTNP=null;} /* BATCH 5 (S4): press-pulse timer */
+}
 function handleTap(p){
+  tapFx(p);
   if(STATE==="story"){
     /* BATCH 2: after a sealed gate the story screen forwards to PREP instead of play */
     if(G&&G.bossDefeated){
@@ -6989,7 +7084,7 @@ var last=performance.now();
    veil fades in and out so menus swap with a dissolve instead of a hard cut. */
 var TRANS={from:null,t:0};
 function transitionTick(dt){
-  if(TRANS.from!==STATE){if(TRANS.from!==null||STATE!=="lobby")TRANS.t=Math.min(1,TRANS.t+dt*6);else TRANS.t=0;TRANS.from=STATE;TRANS._st=0.15;}
+  if(TRANS.from!==STATE){if(TRANS.from!==null||STATE!=="lobby")TRANS.t=Math.min(1,TRANS.t+dt*6);else TRANS.t=0;TRANS.from=STATE;TRANS._st=0.15;TRANS._sw=0;}
   else TRANS.t=Math.max(0,TRANS.t-dt*2.4);
 }
 function drawTransition(){
@@ -6997,6 +7092,17 @@ function drawTransition(){
   var a=TRANS.t*TRANS.t*.55;
   ctx.fillStyle="rgba(6,3,13,"+a+")";ctx.fillRect(0,0,W,H);
   ctx.fillStyle="rgba(255,215,0,"+(TRANS.t*.10)+")";ctx.fillRect(0,0,W,H);
+  /* BATCH 5 (S4): slide — a soft gold light-streak sweeps right-to-left across the veil,
+     so a menu swap reads as one motion (fade + sweep) instead of a hard cut. One gradient
+     fill, only during the ~0.5s transition: no framebuffer readback, no per-frame cost. */
+  if(TRANS.t>0.01&&TRANS.t<0.999){
+    if(TRANS._sw===undefined)TRANS._sw=0;
+    TRANS._sw+=0.033; if(TRANS._sw>1)TRANS._sw-=1;
+    var sx=-0.35*W+TRANS._sw*1.7*W, sw2=Math.max(90,0.16*W);
+    var gd=ctx.createLinearGradient(sx,0,sx+sw2,0);
+    gd.addColorStop(0,"rgba(255,215,0,0)");gd.addColorStop(.5,"rgba(255,215,0,"+(0.10*TRANS.t)+")");gd.addColorStop(1,"rgba(255,215,0,0)");
+    ctx.fillStyle=gd;ctx.fillRect(sx,0,sw2,H);
+  } else if(TRANS.t<=0.01) TRANS._sw=0;
 }
 function frame(now){
   var dt=Math.min(.05,(now-last)/1000);last=now;fxWatch(dt);
@@ -7024,6 +7130,7 @@ function frame(now){
   else if(STATE==="achievements")drawAchievements(); /* BATCH 3 (B7) */
   else if(STATE==="dead")drawEnd(false);
   drawTransition(); /* BATCH 3 (C9): veil over whichever screen just drew */
+  drawTapFx(dt); /* BATCH 5 (S4): tap ripples draw above every screen */
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
