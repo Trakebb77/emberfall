@@ -4913,7 +4913,9 @@ function drawEnemy(e){
     ctx.strokeStyle="#5ad2ff";ctx.lineWidth=2.5;ctx.globalAlpha=e.warp*.9;
     ctx.beginPath();ctx.arc(0,0,e.r+4+(0.9-e.warp)*40,0,7);ctx.stroke();
     ctx.globalAlpha=Math.max(0.15,1-e.warp);}
-  if(e.type!=="boss")ctx.scale(1.15,1.15);
+  if(e.type!=="boss"){ctx.scale(1.3,1.3); /* DEC19: larger foes + dark backing halo so they read on the gold floors */
+    ctx.fillStyle="rgba(6,2,14,.30)";ctx.beginPath();ctx.arc(0,0,e.r*1.35,0,7);ctx.fill(); /* flat disc: no per-frame gradient cost */
+    ctx.fillStyle="rgba(6,2,14,.22)";ctx.beginPath();ctx.arc(0,0,e.r*1.05,0,7);ctx.fill();}
   /* BATCH 5 (S1): impact squash — pop wide and flat for a blink after a hit */
   if(e.squashT>0){var sq=e.squashT/.12;ctx.translate(0,e.r*.15*sq);ctx.scale(1+.16*sq,1-.16*sq);}
   var aurA=e.type==="boss"?.45:.20,aurC=e.type==="boss"?"#c25a5a":(EN_COL[e.type]||"#a088b8");
@@ -5337,7 +5339,7 @@ function drawEnemy(e){
       ctx.beginPath();ctx.arc(0,e.r+14,30+cr*26,0,7);ctx.stroke();ctx.setLineDash([]);ctx.restore();}
   }else if(e.type==="sentinel"){ /* BATCH 3 (B2): broad tower shield facing the hero */
     var shA=angTo(e,G.hero);
-    ctx.save();ctx.rotate(shA);
+    ctx.save(); /* DEC19: body stays upright, only the shield swings toward the hero */
     /* GFX A rev2: gate warden — tall armoured knight: plumed helm with visor,
        pauldrons, plated skirt, and a big riveted tower shield in front that
        overlaps the body over its own drop shadow. */
@@ -5383,6 +5385,7 @@ function drawEnemy(e){
     ctx.beginPath();ctx.moveTo(-e.r*.05,-e.r*1.28);ctx.quadraticCurveTo(-e.r*.42,-e.r*1.05,-e.r*.46,-e.r*.7);
     ctx.quadraticCurveTo(-e.r*.26,-e.r*.82,-e.r*.05,-e.r*.98);ctx.closePath();ctx.fill();
     /* tower shield: drop shadow, then bevelled slab + rivets + rune chevron */
+    ctx.save();ctx.rotate(shA);
     ctx.fillStyle="rgba(4,2,12,.55)";
     ctx.beginPath();ctx.moveTo(e.r*.72,-e.r*1.02);ctx.lineTo(e.r*1.56,-e.r*.66);ctx.lineTo(e.r*1.56,e.r*.66);ctx.lineTo(e.r*.72,e.r*1.02);ctx.closePath();ctx.fill();
     var sgr=ctx.createLinearGradient(e.r*.6,-e.r,e.r*1.5,e.r);
@@ -5395,6 +5398,7 @@ function drawEnemy(e){
     for(var rv=0;rv<6;rv++){ctx.beginPath();ctx.arc(e.r*(1.14+((rv%2)*.24)),(rv<3?-1:1)*e.r*(.26+(rv%3)*.17),2,0,7);ctx.fill();}
     ctx.strokeStyle="#cfe0ff";ctx.lineWidth=2;
     ctx.beginPath();ctx.moveTo(e.r*.78,-e.r*.3);ctx.lineTo(e.r*1.02,0);ctx.lineTo(e.r*.78,e.r*.3);ctx.stroke();
+    ctx.restore();
     /* rim light on the far pauldron */
     ctx.strokeStyle="rgba(200,220,255,.45)";ctx.lineWidth=2.2;
     ctx.beginPath();ctx.arc(-e.r*.5,-e.r*.52,e.r*.34,Math.PI*1.05,Math.PI*1.75);ctx.stroke();
