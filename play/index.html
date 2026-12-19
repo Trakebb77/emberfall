@@ -252,7 +252,7 @@ var RARS=[{n:"COMMON",c:"#9aa"},{n:"RARE",c:"#5ad2ff"},{n:"EPIC",c:"#a78bfa"},{n
 /* Shop order: rarity from lowest to highest, then price within each rarity. */
 SKINS.sort(function(a,b){return (a.rar||0)-(b.rar||0)||a.cost-b.cost;});
 var INV_MAX=32,GEM_STACK_MAX=99; /* bag slots; identical gems stack up to 99 per slot */
-var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"],shards:0,perm:{},startedPrep:false};
+var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"],shards:0,perm:{},startedPrep:false,klass:"ranged"}; /* BATCH 4 (A1): klass = "ranged" | "melee" */
 function saveLoad(){
   try{var s=localStorage.getItem(SAVE_KEY);if(s){var p=JSON.parse(s);if(p&&typeof p==="object"){for(var k in SAVE){if(p[k]!==undefined)SAVE[k]=p[k];}}}}
   catch(e){}
@@ -262,6 +262,7 @@ function saveLoad(){
   if(!SAVE.talents||typeof SAVE.talents!=="object"||Array.isArray(SAVE.talents))SAVE.talents={};
   if(!SAVE.perm||typeof SAVE.perm!=="object"||Array.isArray(SAVE.perm))SAVE.perm={}; /* BATCH 2: permanent workshop upgrades */
   if(typeof SAVE.shards!=="number"||SAVE.shards<0)SAVE.shards=0; /* BATCH 2: crafting shards */
+  if(SAVE.klass!=="melee")SAVE.klass="ranged"; /* BATCH 4 (A1): old saves stay ranged; choice persists */
   sanitizeLoadout();
   migrateGear();
   INV_MAX=bagsNow(); /* BATCH 2 item 4: Deep Pockets ranks widen the bag immediately */
@@ -374,15 +375,15 @@ var PROP_KINDS=["barrel","urn","crate"];
 function rollProps(){
   if(!G)G.props=[];
   else G.props=[];var placed=[];
-  var count=8+Math.min(4,(G.act||1));
+  var count=13+Math.min(6,(G.act||1)); /* B4 (E6): props scale with the bigger floor */
   for(var i=0;i<count;i++){
     var x,y,ok=false;
     for(var t=0;t<40&&!ok;t++){
-      x=120+hash1(i*13.7+G.act*5.1+t)*2160;y=120+hash1(i*7.3+G.act*3.7+t*2)*1560;
+      x=120+hash1(i*13.7+G.act*5.1+t)*(AW-240);y=120+hash1(i*7.3+G.act*3.7+t*2)*(AH-240);
       ok=true;
       /* off the hero spawn and off the boss door zone */
-      var dx=x-1200,dy=y-900;if(dx*dx+dy*dy<230*230)ok=false;
-      if(Math.abs(x-1200)<170&&y<300)ok=false;
+      var dx=x-ACX,dy=y-ACY;if(dx*dx+dy*dy<230*230)ok=false;
+      if(Math.abs(x-ACX)<170&&y<ACX/4)ok=false;
       /* off interior walls (props sit beside walls, not inside them) */
       if(G.walls)for(var w=0;w<G.walls.length;w++){var wv=G.walls[w];
         if(x+22>wv.x-4&&x-22<wv.x+wv.w+4&&y+22>wv.y-4&&y-22<wv.y+wv.h+4){ok=false;break;}}
@@ -454,13 +455,13 @@ function rollLayout(){
   if(LAYOUT_VARIANTS[idx].name===G.layoutName)idx=(idx+1)%LAYOUT_VARIANTS.length; // never same twice running
   var v=LAYOUT_VARIANTS[idx],walls=[];
   if(v.name==="Pillared Hall"){
-    for(var px=640;px<=1760;px+=320)for(var py=500;py<=1500;py+=250)walls.push({x:px-24,y:py-24,w:48,h:48});
+    for(var px=560;px<=AW-560;px+=380)for(var py=460;py<=AH-460;py+=300)walls.push({x:px-24,y:py-24,w:48,h:48}); /* B4 (E6): scaled to the bigger room */
   }else if(v.name==="Ring Hall"){
-    var cx=1200,cy=900,R=430;
-    for(var a2=0;a2<12;a2++){var an=a2*Math.PI/6;var wx=cx+Math.cos(an)*R,wy=cy+Math.sin(an)*R;
+    var cx=ACX,cy=ACY,R=690;
+    for(var a2=0;a2<16;a2++){var an=a2*Math.PI/8;var wx=cx+Math.cos(an)*R,wy=cy+Math.sin(an)*R;
       walls.push({x:wx-28,y:wy-28,w:56,h:56});}
   }else if(v.name==="Broken Maze"){
-    for(var m=0;m<14;m++){var mx=280+hash1(m*7.3)*1840,my=280+hash1(m*3.9)*1240,mw=90+hash1(m*1.7)*180,mh=26+hash1(m*2.6)*20;
+    for(var m=0;m<22;m++){var mx=280+hash1(m*7.3)*(AW-560),my=280+hash1(m*3.9)*(AH-560),mw=90+hash1(m*1.7)*180,mh=26+hash1(m*2.6)*20;
       walls.push({x:mx,y:my,w:mw,h:mh});
       if(hash1(m*5.1)<.5)walls.push({x:mx,y:my+40,w:26,h:70+hash1(m*9.2)*60});}
   }else walls=v.walls.slice();
@@ -477,11 +478,11 @@ var HAZARD_THEMES=[
 ];
 function rollHazards(){
   var th=HAZARD_THEMES[((G.act||1)-1)%HAZARD_THEMES.length];
-  var n=4+Math.floor((G.act||1)/2);
+  var n=6+Math.floor((G.act||1)/2); /* B4 (E6): more hazard spots for the bigger floor */
   G.hazards=[];G.hazardName=th.name;G.hazardKind=th.kind;G.hazardCol=th.col;
   for(var i=0;i<n;i++){
-    var hx=200+hash1(i*3.1+G.act*17)*2000,hy=200+hash1(i*8.7+G.act*23)*1400;
-    if(Math.sqrt((hx-1200)*(hx-1200)+(hy-900)*(hy-900))<200)hx=clamp(hx+600,200,2200); // off spawn
+    var hx=200+hash1(i*3.1+G.act*17)*(AW-400),hy=200+hash1(i*8.7+G.act*23)*(AH-400);
+    if(Math.sqrt((hx-ACX)*(hx-ACX)+(hy-ACY)*(hy-ACY))<200)hx=clamp(hx+600,200,AW-200); // off spawn
     G.hazards.push({x:hx,y:hy,t:-i*0.7,tele:th.tele,arm:th.arm,col:th.col,dmg:th.dmg});
   }
 }
@@ -537,6 +538,10 @@ function boonLevel(l){return l%5===0;} /* boon screen only on 5, 10, 15, 20 … 
 
 /* ---------- Utility ---------- */
 function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+/* ---------- BATCH 4 (E6): BIGGER ARENA ----------
+   The old room was 2400x1800. Now 1.6x each way: 3840x2880, centre (1920,1440).
+   Every clamp, painter and spawner reads AW/AH so the room can never drift apart. */
+var AW=3840,AH=2880,ACX=1920,ACY=1440;
 function dist(a,b){var dx=a.x-b.x,dy=a.y-b.y;return Math.sqrt(dx*dx+dy*dy);}
 function rand(a,b){return a+Math.random()*(b-a);}
 function irand(a,b){return Math.floor(rand(a,b+1));}
@@ -659,6 +664,8 @@ function makeLoot(x,y,forceMin,slotForce){
   var ti=rollTier(forceMin||0),tier=TIERS[ti],L=G?G.hero.level:1,m=tier.mult;
   var it={id:"i"+(Date.now()%1e7)+"_"+(ITEM_SEQ++),slot:slot,x:x,y:y,t:rand(0,6),tierIdx:ti,tierName:tier.name,col:tier.col,
     name:ITEM_NAMES[slot][irand(0,ITEM_NAMES[slot].length-1)],stats:{},sockets:0,gems:[]};
+  /* BATCH 4 (B2): Rare+ weapons carry a damage type; shown on the card and used by hero hits */
+  if(slot==="weapon"&&ti>=1)it.dType=["fire","frost","lightning","shadow"][irand(0,3)];
   var pool=SLOT_STATS[slot],n=1+(ti>=1?1:0)+(ti>=3?1:0);
   it.stats[pool[0]]=rollStat(pool[0],L,m,true);
   for(var s=1;s<n&&s<pool.length;s++)it.stats[pool[s]]=rollStat(pool[s],L,m,false);
@@ -676,7 +683,7 @@ function makeGem(x,y){
     name:GEM_GRADE[grade]+" "+gd.name,gold:30*(grade+1)};
 }
 function dropLoot(x,y,forceMin){
-  x=clamp(x,60,2400-60);y=clamp(y,60,1800-60);
+  x=clamp(x,60,AW-60);y=clamp(y,60,AH-60);
   var it=makeLoot(x,y,forceMin);
   var cur=SAVE.gear[it.slot];
   it.better=it.score>itemScore(cur);
@@ -692,7 +699,7 @@ function dropLoot(x,y,forceMin){
   }
 }
 function dropGem(x,y){
-  x=clamp(x,60,2400-60);y=clamp(y,60,1800-60);
+  x=clamp(x,60,AW-60);y=clamp(y,60,AH-60);
   var gm=makeGem(x,y);gm.better=false;
   G.loot.push(gm);
   floatText(x,y-18,gm.name.toUpperCase(),gm.col);burst(x,y,gm.col,8,100);
@@ -898,6 +905,8 @@ function recomputeHero(){
   if(!G)return;
   var h=G.hero,b=h.base,g=gearTotals();
   h.dmg=(b.dmg+(g.dmg||0))*(1+tal("dmg"));h.rate=(b.rate+(g.rate||0))*(1+tal("rate"));h.crit=Math.min(.75,b.crit+(g.crit||0)+tal("crit"));
+  /* BATCH 4 (C4): MASTERY class nodes — swing speed vs bolt rate/pierce */
+  h.msRate=1+tal("msrate");h.rsRate=1+tal("rsrate");h.rPierce=Math.round(tal("rpierc"));
   var oldMax=h.maxhp;h.maxhp=Math.round((b.maxhp+(g.maxhp||0))*(1+tal("hp")));
   if(h.maxhp>oldMax)h.hp=Math.min(h.maxhp,h.hp+(h.maxhp-oldMax));h.hp=Math.min(h.hp,h.maxhp);
   h.armor=Math.min(.6,b.armor+(g.armor||0)+tal("armor"));h.regen=b.regen+(g.regen||0)+tal("regen");
@@ -1050,24 +1059,40 @@ function storyBeat(act){ // acts beyond the written ones get procedural echoes
   b._cat=b.act; /* BATCH 2: pause overlay shows the chapter without string hacks */
   return b;
 }
+/* ---------- BATCH 4 (A1): CLASSES ----------
+   RANGED (the classic Wraithlit: bolts, base dmg 14 / rate 2.6 / HP 100 / speed 235)
+   MELEE "Warden Blade": dmg 20 (+40%), rate 1.3 (short arc swing, ~half the attacks),
+   HP 130 (+30%), speed 250 (a touch quicker to close the gap) — plus a DASH-STRIKE:
+   if an enemy sits within 240px in the dash direction, Shift-dash turns into a
+   lunge that ends on the foe and lands an automatic shadow-typed hit. */
+var KLASSES={ranged:{name:"WRAITHLIT",desc:"Bolt caster — ranged, quick, fragile",dmg:14,rate:2.6,maxhp:100,speed:235},
+  melee:{name:"WARDEN BLADE",desc:"Close blade — heavy swings, tough, dash-strike",dmg:20,rate:1.3,maxhp:130,speed:250}};
+function klassNow(){return SAVE.klass==="melee"?"melee":"ranged";}
 function newGame(){
   G={
     t:0,paused:false,shake:0,flash:0,banner:"",bannerT:0,
-    hero:{x:1200,y:900,r:16,hp:100,maxhp:100,speed:235,level:1,xp:0,xpNext:xpNeed(1),
+    hero:{x:ACX,y:ACY,r:16,hp:100,maxhp:100,speed:235,level:1,xp:0,xpNext:xpNeed(1),
       dmg:14,rate:2.6,proj:1,ms:.9,pierce:0,magnet:70,armor:0,regen:0,crit:.05,
-      cd:0,ifr:0,dashT:0,dashCd:0,hurtT:0,face:0,walkT:0,weapon:null,armorItem:null,
+      cd:0,ifr:0,dashT:0,dashCd:0,hurtT:0,face:0,walkT:0,weapon:null,armorItem:null,klass:klassNow(),
       base:{dmg:14,rate:2.6,crit:.05,maxhp:100,armor:0,regen:0,speed:235,magnet:70}},
     enemies:[],bullets:[],eBullets:[],shards:[],gems:[],loot:[],parts:[],floats:[],
     spawnT:0,spawnAcc:0,bossSpawned:false,bossDefeated:false,goldRun:0,gemRun:0,kills:0,
     descent:null,portal:null,startedPrep:false,potCharge:0,potCd:0,shardPend:0,purseGiven:false,
     joy:{active:false,id:null,bx:0,by:0,jx:0,jy:0,dx:0,dy:0},
     fireTouch:false,dashBtn:{x:622,y:748,r:48*UIK,active:false},
-    mouse:{x:1200,y:900,down:false},area:"Ember Vale",cam:{x:0,y:0},
+    mouse:{x:ACX,y:ACY,down:false},area:"Ember Vale",cam:{x:0,y:0},
     keys:{},levelChoices:[],killTarget:60,act:1,pauseSel:0,
     ab:{nova:0,aegis:0,storm:0,blink:0,blast:0,mend:0,pull:0,volley:0},fx:[],trail:[],reviveLeft:(tal("revive")>0?1:0)+Math.round(tal("phoenix"))+perm("revival")
   };
   G.hero.aegisT=0;G.hero.stormT=0;G.hero.stormAcc=0;G.hero.kick=0;G.hero.pierce=tal("pierce");
+  /* BATCH 4 (A1): the Warden Blade — tougher, heavier, slower to swing */
+  if(G.hero.klass==="melee"){
+    G.hero.base.dmg=KLASSES.melee.dmg;G.hero.base.rate=KLASSES.melee.rate;
+    G.hero.base.maxhp=KLASSES.melee.maxhp;G.hero.base.speed=KLASSES.melee.speed;
+  }
+  G.hero.swingT=0;G.hero.strikeCd=0;
   recomputeHero();
+  if(G.hero.klass==="melee")G.hero.hp=G.hero.maxhp;
   /* BATCH 2 item 4: permanent upgrades applied at every run start */
   G.potCharge=Math.round(perm("potions"));
   if(perm("purse")>0&&!G.purseGiven){G.goldRun+=100*perm("purse");G.purseGiven=true;}
@@ -1130,9 +1155,20 @@ var TALENTS=[
  {id:"diviner",tab:3,name:"Gem Diviner",       desc:"+25% gem drop chance per rank",   max:3,cost:8000,fx:"gemfind", per:.25},
  /* BATCH 3 (B6): two new nodes — pickup reach in ARCANA, projectile count in FURY */
  {id:"looting",tab:2,name:"Ember Halo",        desc:"+20 pickup range per rank",       max:4,cost:250, fx:"looting", per:20,req:["greed",2]},
- {id:"salvo",  tab:1,name:"Seraph Salvo",      desc:"+1 bolt per volley (max 5)",      max:2,cost:1200,fx:"proj",   per:1,  req:["pierce",1]}
+ {id:"salvo",  tab:1,name:"Seraph Salvo",      desc:"+1 bolt per volley (max 5)",      max:2,cost:1200,fx:"proj",   per:1,  req:["pierce",1]},
+ /* BATCH 4 (C4): MASTERY tab — class nodes for melee and ranged, one node per damage type */
+ {id:"marc",   tab:4,name:"Warden's Arc",      desc:"Melee swing arc +0.15 rad per rank", max:4,cost:300, fx:"marc",   per:.15},
+ {id:"mspd",   tab:4,name:"Litany of Steel",   desc:"Melee swing speed +8% per rank",   max:4,cost:300, fx:"msrate", per:.08,req:["marc",1]},
+ {id:"mreach", tab:4,name:"Long Reach",        desc:"Melee reach +12px per rank",        max:3,cost:450, fx:"mreach", per:12, req:["marc",2]},
+ {id:"mstrike",tab:4,name:"Rift Strike",        desc:"Dash-strike damage +25% per rank", max:3,cost:600, fx:"mstrike",per:.25,req:["mreach",1]},
+ {id:"rspeed", tab:4,name:"Bolt Litany",        desc:"Bolt fire rate +5% per rank (ranged)",max:4,cost:300,fx:"rsrate",per:.05},
+ {id:"rpierc", tab:4,name:"Bolt Ceremony",      desc:"Bolts pierce +1 foe per rank (ranged)",max:2,cost:900,fx:"rpierc",per:1,req:["rspeed",2]},
+ {id:"fired",  tab:4,name:"Ember Rites",        desc:"+15% fire damage per rank",        max:3,cost:500, fx:"fired",  per:.15},
+ {id:"frosted",tab:4,name:"Rime Rites",         desc:"+15% frost damage per rank",       max:3,cost:500, fx:"frosted",per:.15},
+ {id:"arced",  tab:4,name:"Arc Rites",          desc:"+15% lightning damage per rank",   max:3,cost:500, fx:"arced",  per:.15},
+ {id:"shadowed",tab:4,name:"Void Rites",        desc:"+15% shadow damage per rank",       max:3,cost:500, fx:"shadowed",per:.15,req:["fired",1]}
 ];
-var TAL_TABS=["VITALITY","FURY","ARCANA","FORTUNE"],TAL_TAB=0;
+var TAL_TABS=["VITALITY","FURY","ARCANA","FORTUNE","MASTERY"],TAL_TAB=0;
 function talById(id){for(var i=0;i<TALENTS.length;i++)if(TALENTS[i].id===id)return TALENTS[i];return null;}
 function talRank(id){return Math.min((talById(id)||{max:0}).max,Math.max(0,(SAVE.talents&&SAVE.talents[id])|0));}
 function tal(fx){var v=0;for(var i=0;i<TALENTS.length;i++)if(TALENTS[i].fx===fx)v+=talRank(TALENTS[i].id)*TALENTS[i].per;return v;}
@@ -1154,8 +1190,12 @@ var ABIL={
   blast:{key:"",name:"BLAST",cd:12,col:"#ff5a4d",desc:"A heavy explosion on the nearest foe."},
   mend:{key:"",name:"MEND",cd:20,col:"#7ee787",desc:"Heal 30% of your health."},
   pull:{key:"",name:"GRAVITY",cd:14,col:"#a78bfa",desc:"Drags every foe close to you and hurts them."},
-  volley:{key:"",name:"VOLLEY",cd:11,col:"#fb923c",desc:"Looses a ring of piercing bolts in every direction."}};
-var ABIL_POOL=["nova","aegis","storm","blink","blast","mend","pull","volley"];
+  volley:{key:"",name:"VOLLEY",cd:11,col:"#fb923c",desc:"Looses a ring of piercing bolts in every direction."},
+  /* BATCH 4 (B3): three typed abilities — frost, fire, shadow */
+  rime:{key:"",name:"RIMEBURST",cd:14,col:"#7fd8ff",desc:"Frost ring: slows every nearby foe and chills them for damage."},
+  cinder:{key:"",name:"CINDERSTORM",cd:18,col:"#ff8a3a",desc:"Fire cyclone: burns every foe around you, ticking twice."},
+  reave:{key:"",name:"VOID REAVE",cd:20,col:"#b07aff",desc:"Shadow scythe: carves all foes in a wide arc and drinks their life."}};
+var ABIL_POOL=["nova","aegis","storm","blink","blast","mend","pull","volley","rime","cinder","reave"];
 var ABIL_IDS=["nova","aegis","storm"]; /* the 3 equipped abilities, in slot order (keys Q, E, R) */
 function sanitizeLoadout(){var l=SAVE.loadout,ok=Array.isArray(l)&&l.length===3,seen={},i;
   if(ok)for(i=0;i<3;i++){if(!ABIL[l[i]]||seen[l[i]]){ok=false;break;}seen[l[i]]=1;}
@@ -1207,10 +1247,40 @@ function drawAbilIcon(id,x,y,r,col,fillOn){
   }else if(id==="dash"){ /* boot-wing: speed lines + arrow */
     ctx.beginPath();ctx.moveTo(-9,-4);ctx.lineTo(-2,-4);ctx.moveTo(-9,0);ctx.lineTo(-4,0);ctx.moveTo(-9,4);ctx.lineTo(-2,4);ctx.stroke();
     ctx.beginPath();ctx.moveTo(1,-6);ctx.lineTo(8,0);ctx.lineTo(1,6);ctx.stroke();
+  }else if(id==="rime"){ /* BATCH 4 (B3): snowflake — 6 spokes with tips, small core */
+    ctx.globalAlpha=.3;ctx.beginPath();ctx.arc(0,0,7.5,0,7);ctx.fill();ctx.globalAlpha=1;
+    for(i=0;i<6;i++){a=i*Math.PI/3;ctx.beginPath();ctx.moveTo(Math.cos(a)*3,Math.sin(a)*3);ctx.lineTo(Math.cos(a)*9.6,Math.sin(a)*9.6);ctx.stroke();
+      var ta=a+Math.PI/3;ctx.beginPath();ctx.moveTo(Math.cos(a)*6.4,Math.sin(a)*6.4);ctx.lineTo(Math.cos(a)*6.4+Math.cos(ta)*2.8,Math.sin(a)*6.4+Math.sin(ta)*2.8);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(Math.cos(a)*6.4,Math.sin(a)*6.4);ctx.lineTo(Math.cos(a)*6.4-Math.cos(ta)*2.8,Math.sin(a)*6.4-Math.sin(ta)*2.8);ctx.stroke();}
+  }else if(id==="cinder"){ /* BATCH 4 (B3): cyclone of embers — spiral + rising flecks */
+    ctx.lineWidth=3;
+    ctx.beginPath();for(i=0;i<=30;i++){a=i*.42;var rr=1.4+i*.29;ctx.lineTo(Math.cos(a)*rr,Math.sin(a)*rr);}ctx.stroke();
+    for(i=0;i<4;i++){a=i*1.62;ctx.beginPath();ctx.arc(Math.cos(a)*8.4,Math.sin(a)*8.4,1.1,0,7);ctx.fill();}
+  }else if(id==="reave"){ /* BATCH 4 (B3): shadow scythe — crescent blade on a haft */
+    ctx.lineWidth=2.8;ctx.beginPath();ctx.moveTo(-9,9);ctx.lineTo(3,-3);ctx.stroke();
+    ctx.beginPath();ctx.arc(4,4,8,-2.1,0.5);ctx.stroke();
+    ctx.globalAlpha=.3;ctx.beginPath();ctx.arc(4,4,8,-2.1,0.5);ctx.fill();ctx.globalAlpha=1;
+    ctx.beginPath();ctx.arc(-9,9,2.2,0,7);ctx.fill();
   }
   ctx.restore();
 }
 function abCd(id){return ABIL[id].cd*Math.max(.4,1-tal("cd"));}
+/* BATCH 4 (B2): the hero's CURRENT damage type — weapon gear type if it has one,
+   else physical. Ranged bolts carry it; the melee swing can carry another (A1). */
+var HERO_DTYPES={fire:"fire",frost:"frost",lightning:"lightning",shadow:"shadow"};
+function heroDtype(){
+  var w=SAVE.gear&&SAVE.gear.weapon;
+  if(w&&w.dType&&DTYPES[w.dType])return w.dType;
+  return "physical";
+}
+function heroMeleeDtype(){
+  var m=heroDtype();
+  if(m==="physical")return (G&&G.hero&&G.hero.klass==="melee")?"shadow":m; /* B2: the Warden Blade's shadow lifesteal edge */
+  return m;
+}
+/* B4 (C4): the MASTERY rites talents — +% damage of one type each */
+var TYPE_TAL={fire:"fired",frost:"frosted",lightning:"arced",shadow:"shadowed"};
+function typeTal(dt){var k=TYPE_TAL[dtIs(dt)];return k?tal(k):0;}
 /* LANDSCAPE (Dec 2): Diablo-Immortal-style skill arc, bottom-right of a landscape phone.
    FIRE is the biggest button (auto-attack, hold-to-fire); NOVA/WARD/STORM fan up-left
    around it; DASH sits left of the cluster. Layout per the brief (Fextralife wiki pattern);
@@ -1265,8 +1335,9 @@ function drawLandArc(h,dashCdT){
   if(!drdy){ctx.fillStyle="#fff";ctx.font=UF(15,true);ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(Math.ceil(dcd),d.x,d.y+1);ctx.textBaseline="alphabetic";}
 }
 /* Damage that also handles the kill, used by abilities. */
-function hitEnemy(e,dmg,col){
-  e.hp-=dmg;e.hitT=.12;if(fmt(dmg)!=="0")floatText(e.x,e.y-e.r-6,fmt(dmg),col||"#fff");
+function hitEnemy(e,dmg,col,dt){ /* BATCH 4 (B2): dmg is FINAL; dt is the optional damage type */
+  if(dmg>0)applyDtype(e,dt,dmg); /* effects apply even if the number itself is 0 after resist */
+  e.hp-=dmg;e.hitT=.12;if(fmt(dmg)!=="0")floatText(e.x,e.y-e.r-6,fmt(dmg),col||dtCol(dt||"physical"));
   if(e.hp<=0){var i=G.enemies.indexOf(e);if(i>=0)G.enemies.splice(i,1);killEnemy(e);}
 }
 function castAbility(id){
@@ -1286,7 +1357,7 @@ function castAbility(id){
   }else if(id==="blink"){
     var ba=h.face,bd=260;
     G.fx.push({k:"ring",x:h.x,y:h.y,r:80,t:0,life:.3,col:"#a78bfa"});
-    h.x=clamp(h.x+Math.cos(ba)*bd,52,2400-52);h.y=clamp(h.y+Math.sin(ba)*bd,52,1800-52);
+    h.x=clamp(h.x+Math.cos(ba)*bd,52,AW-52);h.y=clamp(h.y+Math.sin(ba)*bd,52,AH-52);
     h.ifr=Math.max(h.ifr,.4);burst(h.x,h.y,"#a78bfa",18,220);
     G.fx.push({k:"ring",x:h.x,y:h.y,r:80,t:0,life:.3,col:"#a78bfa"});
   }else if(id==="blast"){
@@ -1308,6 +1379,34 @@ function castAbility(id){
     for(var vi=0;vi<16;vi++){var va=vi*Math.PI/8;
       G.bullets.push({x:h.x+Math.cos(va)*18,y:h.y+Math.sin(va)*18,vx:Math.cos(va)*520,vy:Math.sin(va)*520,dmg:h.dmg*1.6,life:.95,pierce:2,hit:new Set()});}
     G.fx.push({k:"ring",x:h.x,y:h.y,r:120,t:0,life:.35,col:"#fbbf24"});burst(h.x,h.y,"#fbbf24",14,200);
+  }else if(id==="rime"){ /* BATCH 4 (B3): frost ring — heavy slow + damage */
+    var rl=G.enemies.slice();
+    G.fx.push({k:"ring",x:h.x,y:h.y,r:240,t:0,life:.55,col:"#7fd8ff"});
+    G.fx.push({k:"ring",x:h.x,y:h.y,r:130,t:0,life:.35,col:"#bfe8ff"});
+    for(var ri=0;ri<rl.length&&STATE==="play";ri++){var re=rl[ri];
+      if(dist(re,h)<240+re.r){re.slow=Math.min(.8,(re.slow||0)+.6);re.slowT=2.2;dtypeFx(re,"frost");
+        hitEnemy(re,h.dmg*2*dtMult("frost",re)*(1+typeTal("frost")),"#7fd8ff","frost");}}
+    burst(h.x,h.y,"#bfe8ff",22,240);
+  }else if(id==="cinder"){ /* BATCH 4 (B3): fire cyclone — burn every foe nearby */
+    var cl=G.enemies.slice();
+    G.fx.push({k:"ring",x:h.x,y:h.y,r:270,t:0,life:.6,col:"#ff8a3a"});
+    G.fx.push({k:"ring",x:h.x,y:h.y,r:150,t:0,life:.4,col:"#ffd27a"});
+    for(var ci2=0;ci2<cl.length&&STATE==="play";ci2++){var ce=cl[ci2];
+      if(dist(ce,h)<270+ce.r){ce.burn=Math.max(ce.burn||0,2.2);ce.burnD=h.dmg*.5;dtypeFx(ce,"fire");
+        hitEnemy(ce,h.dmg*1.6*dtMult("fire",ce)*(1+typeTal("fire")),"#ff8a3a","fire");}}
+    for(var fp=0;fp<14;fp++)G.parts.push({x:h.x+rand(-40,40),y:h.y+rand(-20,20),vx:rand(-40,40),vy:-rand(60,160),life:.6,col:"#ff8a3a"});
+    G.shake=Math.max(G.shake,7);
+  }else if(id==="reave"){ /* BATCH 4 (B3): shadow scythe — wide arc, lifesteal */
+    var al=G.enemies.slice(),stolen=0;
+    G.fx.push({k:"slash",x:h.x,y:h.y,a:h.face,r:150,half:1.5,t:0,life:.32,col:"#b07aff"});
+    for(var ai=0;ai<al.length&&STATE==="play";ai++){var ae=al[ai];
+      var da2=Math.atan2(Math.sin(angTo(h,ae)-h.face),Math.cos(angTo(h,ae)-h.face));
+      if(Math.abs(da2)<1.5&&dist(ae,h)<170+ae.r){
+        var vd=h.dmg*3.2*dtMult("shadow",ae)*(1+typeTal("shadow"));
+        stolen+=Math.min(10,vd*.15);
+        hitEnemy(ae,vd,"#b07aff","shadow");}}
+    if(stolen>0){h.hp=Math.min(h.maxhp,h.hp+Math.round(stolen));floatText(h.x,h.y-70,"+"+Math.round(stolen)+" HP","#b07aff");}
+    G.shake=Math.max(G.shake,8);
   }else if(id==="mend"){
     var heal=Math.ceil(h.maxhp*.3);h.hp=Math.min(h.maxhp,h.hp+heal);
     G.fx.push({k:"ring",x:h.x,y:h.y,r:90,t:0,life:.5,col:"#7ee787"});
@@ -1328,7 +1427,9 @@ function updateAbilities(dt){
       var t=pick(1+tal("stormn"),c);
       for(var j=0;j<t.length&&STATE==="play";j++){
         G.fx.push({k:"bolt",x:t[j].x,y:t[j].y,t:0,life:.25,col:"#c4b5fd"});
-        burst(t[j].x,t[j].y,"#c4b5fd",8,160);hitEnemy(t[j],h.dmg*2.2,"#c4b5fd");
+        burst(t[j].x,t[j].y,"#c4b5fd",8,160);
+        var sd=h.dmg*2.2*dtMult("lightning",t[j]); /* B2: storm ticks are typed lightning */
+        hitEnemy(t[j],sd,"#e7e3ff","lightning");
       }
     }
   }
@@ -1345,6 +1446,50 @@ function updateAbilities(dt){
    never shadow an ability. potRect()/potRectLand() are the single geometry source for
    draw AND hit-testing on both layouts. */
 var POT_CD=1.5;
+/* ---------- BATCH 4 (B2): DAMAGE TYPES ----------
+   Every hit can carry a type: physical (default), fire, frost, lightning, shadow.
+   Gear can roll a type on the weapon; abilities have their own types. Effects are
+   deliberately small so the gate-20 balance curve (Dec 18) is untouched:
+   fire = burn (35% of the hit, twice over 1.4s), frost = slow (35% for 1.2s,
+   additive to a 0.8 cap), lightning = chain once to the nearest other foe within
+   190px for 60% of the hit, shadow = lifesteal 6% of the hit (max 6 HP). */
+var DTYPES={physical:{c:"#e9d5ff",label:"PHYS"},fire:{c:"#ff8a3a",label:"FIRE"},frost:{c:"#7fd8ff",label:"FROST"},lightning:{c:"#e7e3ff",label:"ARC"},shadow:{c:"#b07aff",label:"VOID"}};
+function dtIs(dt){return DTYPES[dt]?dt:"physical";}
+function dtCol(dt){var d=DTYPES[dtIs(dt)];return d?d.c:"#e9d5ff";}
+function dtMult(dt,e){
+  /* B2: every foe kind is weak to one type (1.25x) and resistant to another (0.8x) */
+  var m=1;
+  if(e&&e.type&&EN_DTYPE[e.type]){
+    if(dtIs(dt)===EN_DTYPE[e.type].w)m=1.25;else if(dtIs(dt)===EN_DTYPE[e.type].r)m=0.8;
+  }
+  return m;
+}
+var EN_DTYPE={ /* husks fear the shadow; drowned hate fire; metal cracks to lightning */
+  husk:{w:"shadow",r:"fire"},skitter:{w:"shadow",r:"lightning"},brute:{w:"lightning",r:"frost"},
+  spitter:{w:"fire",r:"physical"},wisp:{w:"frost",r:"lightning"},shieldbearer:{w:"lightning",r:"shadow"},
+  bomber:{w:"frost",r:"fire"},hexer:{w:"physical",r:"frost"},charger:{w:"frost",r:"shadow"},
+  summoner:{w:"fire",r:"lightning"},sentinel:{w:"lightning",r:"physical"},weeper:{w:"frost",r:"shadow"},
+  widow:{w:"fire",r:"frost"},colossus:{w:"shadow",r:"frost"}
+};
+function applyDtype(e,dt,dmg,src){
+  dt=dtIs(dt);
+  if(dt==="fire"){e.burn=Math.max(e.burn||0,1.4);e.burnD=(dmg*.35);}
+  else if(dt==="frost"){e.slow=Math.min(.8,(e.slow||0)+.35);e.slowT=Math.max(e.slowT||0,1.2);}
+  else if(dt==="lightning"){
+    var best=null,bd=190;
+    for(var i=0;i<G.enemies.length;i++){var o=G.enemies[i];if(o===e||o.hp<=0)continue;var d=dist(e,o);if(d<bd){bd=d;best=o;}}
+    if(best){G.fx.push({k:"chain",x1:e.x,y1:e.y,x2:best.x,y2:best.y,t:0,life:.22,col:dtCol("lightning")});
+      hitEnemy(best,dmg*.6,dtCol("lightning"));}
+  }
+  else if(dt==="shadow"){var h=G.hero;if(h&&h.hp<h.maxhp)h.hp=Math.min(h.maxhp,h.hp+Math.min(6,dmg*.06));}
+}
+function dtypeFx(e,dt){
+  dt=dtIs(dt);
+  if(dt==="fire")G.parts.push({x:e.x+rand(-8,8),y:e.y+rand(-10,2),vx:rand(-14,14),vy:-rand(24,60),life:.5,col:"#ff8a3a"});
+  else if(dt==="frost")G.parts.push({x:e.x+rand(-10,10),y:e.y+rand(-10,6),vx:0,vy:0,life:.5,col:"#bfe8ff",star:1});
+  else if(dt==="lightning")G.parts.push({x:e.x,y:e.y-rand(30,70),vx:0,vy:-40,life:.3,col:"#e7e3ff"});
+  else if(dt==="shadow")G.parts.push({x:e.x+rand(-10,10),y:e.y-rand(0,14),vx:0,vy:-rand(20,50),life:.5,col:"#b07aff",wisp:1});
+}
 function drinkPotion(){
   if(!G||STATE!=="play"||G.paused)return false;
   if(G.potCharge<=0||G.potCd>0)return false;
@@ -1409,6 +1554,25 @@ function drawFx(){
       ctx.beginPath();ctx.moveTo(0,-3.5);ctx.lineTo(14+8*(1-k),0);ctx.lineTo(0,3.5);ctx.closePath();ctx.fill();
       ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(2,0,2.5*(1-k)+1,0,7);ctx.fill();
     }
+    else if(f.k==="slash"){ /* BATCH 4 (A1): melee swing arc — a bright wedge sweeping from the hero */
+      ctx.translate(f.x,f.y);ctx.rotate(f.a);
+      var half=f.half||.7,r0=f.r||86,kk=1-k;
+      ctx.globalCompositeOperation="lighter";
+      var gr=ctx.createRadialGradient(0,0,r0*.35,0,0,r0);
+      gr.addColorStop(0,"rgba(255,255,255,0)");gr.addColorStop(.75,hexA(f.col,.75*kk));gr.addColorStop(1,"rgba(255,255,255,0)");
+      ctx.fillStyle=gr;
+      ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,r0,-half*kk-half*.15,-half*kk+half*.15+half*(1-kk)*1.6);ctx.closePath();ctx.fill();
+      ctx.strokeStyle=f.col;ctx.lineWidth=3.5*kk+1;ctx.globalAlpha=(1-k);
+      ctx.beginPath();ctx.arc(0,0,r0*(.55+.45*kk),-half,half);ctx.stroke();
+      ctx.globalCompositeOperation="source-over";
+    }
+    else if(f.k==="chain"){ /* BATCH 4 (B2): lightning chain line between two foes */
+      ctx.globalAlpha=1-k;ctx.strokeStyle=f.col;ctx.lineWidth=3.2*(1-k)+1;ctx.shadowColor=f.col;ctx.shadowBlur=10;
+      ctx.beginPath();ctx.moveTo(f.x1,f.y1);
+      var seg=4,dx=(f.x2-f.x1)/seg,dy=(f.y2-f.y1)/seg;
+      for(var ci=1;ci<seg;ci++){ctx.lineTo(f.x1+dx*ci+rand(-9,9),f.y1+dy*ci+rand(-9,9));}
+      ctx.lineTo(f.x2,f.y2);ctx.stroke();ctx.shadowBlur=0;
+    }
     ctx.restore();}
 }
 /* ---------- Enemies ---------- */
@@ -1451,7 +1615,7 @@ function spawnEnemy(forceType){
   else if(edge<0.75){x=cx-30;y=cy+rand(20,H-20);}else{x=cx+W+30;y=cy+rand(20,H-20);}
   /* BUG FIX: when the camera sits on a world edge the drop point was outside the arena, leaving
      foes stuck where the hero's clamp can never reach them. Keep drops inside the world. */
-  x=clamp(x,64,2400-64);y=clamp(y,64,1800-64);
+  x=clamp(x,64,AW-64);y=clamp(y,64,AH-64);
   /* DIFFICULTY FLATTEN (Dec 18): the old curve was Math.pow(1.35, act-1) for HP and
      Math.pow(1.12, act-1) for damage — at gate 20 a plain husk had 299x its gate-1 HP
      (7,762) and the boss 3.8M HP with 827-damage bullets, an impassable wall.
@@ -1594,7 +1758,7 @@ function bossAttack(e,h,d,a,dt){
       if(e.beam.t>1.8)e.beam=null;}
   }else if(e.atk==="blink"){ // teleports near the hero and bursts 8 bolts
     if(e.atkT<=0){e.atkT=2.6;var ba=rand(0,6.28);burst(e.x,e.y,"#dcdcff",14,160);
-      e.x=clamp(h.x+Math.cos(ba)*230,90,2310);e.y=clamp(h.y+Math.sin(ba)*230,90,1710);burst(e.x,e.y,"#dcdcff",14,160);
+      e.x=clamp(h.x+Math.cos(ba)*230,90,AW-90);e.y=clamp(h.y+Math.sin(ba)*230,90,AH-90);burst(e.x,e.y,"#dcdcff",14,160);
       for(var k=0;k<8;k++){var an3=k*Math.PI/4;G.eBullets.push({x:e.x,y:e.y,vx:Math.cos(an3)*spd,vy:Math.sin(an3)*spd,life:2,dmg:dm*.7,r:5});}}
   }else if(e.atk==="charge"){ // winds up, then charges in a straight line
     if(e.atkT<=0&&!e.charge){e.atkT=3;e.charge={a:a,t:0};}
@@ -1905,7 +2069,7 @@ function killEnemy(e){
        at the kill site; walking into it opens PREP (see beginDescent). */
     G.bossDefeated=true;G.bossSpawned=false;
     G.killTarget=G.kills+60+G.act*12;
-    G.portal={x:clamp(e.x,120,2340),y:clamp(e.y,120,1720),t:0};
+    G.portal={x:clamp(e.x,120,AW-120),y:clamp(e.y,120,AH-120),t:0};
     G.storyIdx=G.act;
     G.eBullets.length=0;G.ships=[];
     SAVE.gatesSealed=(SAVE.gatesSealed||0)+1;saveWrite();
@@ -1953,8 +2117,8 @@ function prepContinue(){
   G.startBonus=null;
   prepareGate(G.act);
   G.killTarget=G.kills+60+G.act*12; /* BATCH 2: relative to the run's kill count, like the old continuous flow */
-  G.hero.x=1200;G.hero.y=900;
-  G.cam.x=1200-W/2;G.cam.y=900-H/2;
+  G.hero.x=ACX;G.hero.y=ACY;
+  G.cam.x=ACX-W/2;G.cam.y=ACY-H/2;
   G.bossDefeated=false;G.bossSpawned=false;G.portal=null;
   SAVE.chron=Math.max(SAVE.chron||0,G.act);
   saveCheckpoint(); /* the saved run now points at the new gate */
@@ -2055,9 +2219,46 @@ function descentLocks(){
   if(d.landed!==undefined&&G.t-(d.landed||0)<0.2)return true; /* brief settling beat before the first foe */
   return false;
 }
+/* BATCH 4 (A1): the melee swing — a short-range arc with a visible slash.
+   Same input as firing (mouse / Space / FIRE touch): the Warden Blade swings toward
+   the aim. Arc ~1.9 rad wide, reach ~86px (+arc talent), damage = hero dmg with a
+   small sweep bonus, and the swing carries the melee damage type (B2). */
+function meleeSwing(){
+  var h=G.hero;
+  var target=null,best=1e9;
+  for(var i=0;i<G.enemies.length;i++){var d=dist(h,G.enemies[i]);if(G.enemies[i].boss){target=G.enemies[i];best=0;break;}var d2=dist(h,G.enemies[i]);if(d2<best){best=d2;target=G.enemies[i];}}
+  var aim=null;
+  if(G.mouse.down)aim={x:G.mouse.x+G.cam.x,y:G.mouse.y+G.cam.y};
+  else if(target)aim=target;
+  if(!aim&&!target)return false;
+  var a=aim?angTo(h,aim):h.face;
+  var arc=1.9*.5+tal("marc"); /* MASTERY tab (C4): wider arc */
+  var reach=86+tal("mreach");
+  var dt2=heroMeleeDtype();
+  G.fx.push({k:"slash",x:h.x,y:h.y,a:a,r:reach,half:arc,t:0,life:.22,col:dtCol(dt2)});
+  var list=G.enemies.slice(),hits=0;
+  for(var i2=0;i2<list.length;i2++){var e=list[i2];
+    var da=Math.atan2(Math.sin(angTo(h,e)-a),Math.cos(angTo(h,e)-a));
+    if(Math.abs(da)<arc+.25&&dist(e,h)<reach+e.r){
+      var crit=Math.random()<h.crit;
+      var dmg=h.dmg*1.35*rand(.9,1.1)*(crit?2+tal("critdmg"):1)*dtMult(dt2,e)*(1+typeTal(dt2)); /* C4 rites */
+      hits++;
+      e.knock={x:Math.cos(angTo(h,e))*300,y:Math.sin(angTo(h,e))*300};
+      dtypeFx(e,dt2);
+      hitEnemy(e,dmg,dtCol(dt2),dt2);
+    }
+  }
+  if(hits>0)G.shake=Math.max(G.shake,4);
+  h.face=a;h.kick=1;h.swingT=.18;
+  SFX.shoot();
+  burst(h.x+Math.cos(a)*reach*.7,h.y+Math.sin(a)*reach*.7,dtCol(dt2),6,180);
+  return true;
+}
 function tryFire(dt){
   var h=G.hero;if(h.cd>0)return;
   if(descentLocks())return;
+  /* BATCH 4 (A1): melee swings on the fire input instead of bolts; C4: swing-speed talent */
+  if(h.klass==="melee"){if(meleeSwing())h.cd=1/(h.rate*(h.msRate||1));return;}
   var target=null,best=1e9;
   /* BOSS PRIORITY AUTO-AIM: autofire prefers the boss anywhere on screen so trash can't bodyblock the kill. */
   for(var i=0;i<G.enemies.length;i++){var d=dist(h,G.enemies[i]);if(G.enemies[i].boss){target=G.enemies[i];best=0;break;}var d2=dist(h,G.enemies[i]);if(d2<best){best=d2;target=G.enemies[i];}}
@@ -2072,11 +2273,11 @@ function tryFire(dt){
     var off=(p-(h.proj-1)/2)*0.14;
     var a=base+off;
     G.bullets.push({x:h.x+Math.cos(a)*18,y:h.y+Math.sin(a)*18,vx:Math.cos(a)*460,vy:Math.sin(a)*460,
-      dmg:h.dmg,life:.9,pierce:h.pierce,hit:new Set()});
+      dmg:h.dmg,life:.9,pierce:h.pierce+(h.rPierce||0),hit:new Set(),dType:heroDtype()}); /* B2 type + C4 ranged pierce */
   }
-  h.cd=1/h.rate;h.face=base;h.kick=1;SFX.shoot();
+  h.cd=1/(h.rate*(h.rsRate||1));h.face=base;h.kick=1;SFX.shoot(); /* C4: Bolt Litany (ranged swing-speed twin) */
   /* muzzle flash: bright core + flash ring + spark flecks (cosmetic only) */
-  G.fx.push({k:"muzzle",x:h.x+Math.cos(base)*20,y:h.y+Math.sin(base)*20,a:base,t:0,life:.09,col:h.stormT>0?"#c4b5fd":"#ffd9a0"});
+  G.fx.push({k:"muzzle",x:h.x+Math.cos(base)*20,y:h.y+Math.sin(base)*20,a:base,t:0,life:.09,col:h.stormT>0?"#c4b5fd":(heroDtype()==="physical"?"#ffd9a0":dtCol(heroDtype()))});
   for(var mf=0;mf<2;mf++)G.parts.push({x:h.x+Math.cos(base)*20,y:h.y+Math.sin(base)*20,vx:Math.cos(base+rand(-.5,.5))*rand(60,140),vy:Math.sin(base+rand(-.5,.5))*rand(60,140),life:.18,col:"#ffd9a0"});
 }
 function tryDash(){
@@ -2089,6 +2290,18 @@ function tryDash(){
   var m=Math.sqrt(dx*dx+dy*dy)||1;
   h.dashT=.18;h.dashCd=.9*h.ms*(1-tal("dashcd"));h.ifr=Math.max(h.ifr,.3);
   h.vx=dx/m*720;h.vy=dy/m*720;SFX.dash();burst(h.x,h.y,"#a78bfa",8);
+  /* BATCH 4 (A1): the Warden Blade dash-strike — dash toward a foe within 240px
+     becomes a lunging strike that lands an automatic typed hit on arrival. */
+  if(h.klass==="melee"){
+    var da=Math.atan2(dy,dx),tgt=null,td=240;
+    for(var i=0;i<G.enemies.length;i++){var e=G.enemies[i];
+      var ea=Math.atan2(Math.sin(angTo(h,e)-da),Math.cos(angTo(h,e)-da));
+      if(Math.abs(ea)<.9){var dd=dist(h,e);if(dd<td){td=dd;tgt=e;}}}
+    if(tgt){
+      h.strike={x:tgt.x,y:tgt.y,e:tgt,t:.2};
+      G.fx.push({k:"ring",x:tgt.x,y:tgt.y,r:60,t:0,life:.3,col:dtCol(heroMeleeDtype())});
+    }
+  }
 }
 function update(dt){
   if(!G||G.paused)return;
@@ -2113,10 +2326,29 @@ function update(dt){
   if(ml>1){mx/=ml;my/=ml;}
   var zm=zoneMod(G.area);
   if(h.dashT>0){h.dashT-=dt;h.x+=h.vx*dt;h.y+=h.vy*dt;}
+  if(h.swingT>0)h.swingT=Math.max(0,h.swingT-dt); /* B4 A1: melee swing flash timer */
+  if(h.strike){ /* B4 A1: dash-strike lands when the lunge timer ends */
+    h.strike.t-=dt;
+    if(h.strike.t<=0){
+      var st=h.strike;h.strike=null;
+      var sdt=heroMeleeDtype();
+      h.face=angTo(h,{x:st.x,y:st.y});
+      G.fx.push({k:"slash",x:h.x,y:h.y,a:h.face,r:96+tal("mreach"),half:1.1,t:0,life:.22,col:dtCol(sdt)});
+      var sl=G.enemies.slice();
+      for(var si=0;si<sl.length;si++){var se=sl[si];
+        var sda=Math.atan2(Math.sin(angTo(h,se)-h.face),Math.cos(angTo(h,se)-h.face));
+        if(Math.abs(sda)<1.2&&dist(se,h)<96+tal("mreach")+se.r){
+          var scrit=Math.random()<h.crit;
+          hitEnemy(se,h.dmg*1.8*(1+tal("mstrike"))*rand(.9,1.15)*(scrit?2+tal("critdmg"):1)*dtMult(sdt,se)*(1+typeTal(sdt)),dtCol(sdt),sdt); /* C4 mstrike+rites */
+        }
+      }
+      G.shake=Math.max(G.shake,6);SFX.dash();
+    }
+  }
   else{h.x+=mx*h.speed*zm.speed*(G.modHeroSp||1)*dt;h.y+=my*h.speed*zm.speed*(G.modHeroSp||1)*dt;h.walkT+=ml*dt;
     if(ml>.1&&Math.floor(h.walkT*3)!==Math.floor((h.walkT-ml*dt)*3)){G.parts.push({x:h.x-mx*10,y:h.y-my*10+8,vx:rand(-12,12),vy:rand(-8,4),life:.35,col:"rgba(180,170,200,.7)"});}
   }
-  h.x=clamp(h.x,52,2400-52);h.y=clamp(h.y,52,1800-52);
+  h.x=clamp(h.x,52,AW-52);h.y=clamp(h.y,52,AH-52); /* B4 (E6): bigger room */
   /* interior walls block the hero (slide, not stick) */
   if(wallHit(h.x,h.y,h.r)){ if(!wallHit(h.x-6,h.y,h.r))h.x-=140*dt; else if(!wallHit(h.x+6,h.y,h.r))h.x+=140*dt; else if(!wallHit(h.x,h.y-6,h.r))h.y-=140*dt; else h.y+=140*dt; }
   G.cam.x=h.x-W/2;G.cam.y=h.y-H/2; /* CORNER FIX: no clamp, the hero stays screen-centre where no HUD panel reaches */
@@ -2157,6 +2389,13 @@ function update(dt){
   /* --- enemies --- */
   for(var i=G.enemies.length-1;i>=0;i--){
     var e=G.enemies[i];e.hitT=Math.max(0,e.hitT-dt);e.wob+=dt*4;
+    /* BATCH 4 (B2): damage-type statuses — burn ticks twice, frost slows movement */
+    if(e.burn>0){e.burn-=dt;e.burnT=(e.burnT||0)+dt;
+      if(Math.random()<dt*6)G.parts.push({x:e.x+rand(-8,8),y:e.y-rand(0,12),vx:rand(-10,10),vy:-rand(30,60),life:.4,col:"#ff8a3a"});
+      if(e.burnT>=.7){e.burnT=0;hitEnemy(e,e.burnD||0,dtCol("fire"));}}
+    if(e.slowT>0){e.slowT-=dt;if(e.slowT<=0){e.slowT=0;e.slow=0;}}
+    if(e.slow>0){e._spBak=e.sp;e.sp=e.sp*(1-e.slow);
+      if(Math.random()<dt*2)G.parts.push({x:e.x+rand(-12,12),y:e.y+rand(-12,8),vx:0,vy:0,life:.5,col:"#bfe8ff",star:1});}
     var d=dist(e,h),a=angTo(e,h);
     var kbx=0,kby=0;
     if(e.knock){e.x+=e.knock.x*dt;e.y+=e.knock.y*dt;e.knock.x*=Math.pow(.001,dt);e.knock.y*=Math.pow(.001,dt);if(Math.abs(e.knock.x)<4)e.knock=null;}
@@ -2207,7 +2446,7 @@ function update(dt){
       if(e.blinkT<=0){e.blinkT=rand(3.2,4.6);e.fade=1;burst(e.x,e.y,"#cfe8ff",10,120);}
       if(e.fade){e.fade-=dt*1.4;
         if(e.fade<=0.5&&!e.blinked){e.blinked=true;var ba=rand(0,6.28);
-          e.x=clamp(h.x+Math.cos(ba)*130,90,2310);e.y=clamp(h.y+Math.sin(ba)*130,90,1710);burst(e.x,e.y,"#cfe8ff",10,120);}
+          e.x=clamp(h.x+Math.cos(ba)*130,90,AW-90);e.y=clamp(h.y+Math.sin(ba)*130,90,AH-90);burst(e.x,e.y,"#cfe8ff",10,120);}
         if(e.fade<=0){e.fade=0;e.blinked=false;}
       }else{e.x+=Math.cos(a)*e.sp*dt;e.y+=Math.sin(a)*e.sp*dt;}
     } else if(e.type==="widow"){ /* BATCH 3 (B2): sniper — laser sight telegraph, one fast bolt */
@@ -2244,6 +2483,7 @@ function update(dt){
           var oL=e.x+e.r-wv.x,oR=wv.x+wv.w-(e.x-e.r),oT=e.y+e.r-wv.y,oB=wv.y+wv.h-(e.y-e.r);
           var mo=Math.min(oL,oR,oT,oB);if(mo<ovl){ovl=mo;hitW={l:oL,r:oR,t:oT,b:oB};}}}
       if(hitW){if(ovl===hitW.l)e.x-=ovl;else if(ovl===hitW.r)e.x+=ovl;else if(ovl===hitW.t)e.y-=ovl;else e.y+=ovl;}}
+    if(e._spBak!==undefined&&e.slow>0){e.sp=e._spBak;} /* B2: restore slow-modified speed */
     if(d<e.r+h.r-2)hurtHero(e.dmg);
   }
   /* --- bullets --- */
@@ -2263,7 +2503,9 @@ function update(dt){
         }
         bl.hit.add(en);
         var crit=Math.random()<h.crit;
-        var dmg=bl.dmg*rand(.85,1.15)*(crit?2+tal("critdmg"):1);
+        var dmg=bl.dmg*rand(.85,1.15)*(crit?2+tal("critdmg"):1)*dtMult(bl.dType,en)*(1+typeTal(bl.dType)); /* B2 type/weakness + C4 rites */
+        if(bl.dType)applyDtype(en,bl.dType,dmg);
+        dtypeFx(en,bl.dType);
         en.hp-=dmg;en.hitT=.12;
         en.knock={x:bl.vx*.35,y:bl.vy*.35};
         burst(bl.x,bl.y,crit?"#ffd700":"#e9d5ff",crit?10:5);G.fx.push({k:"spark",x:bl.x,y:bl.y,a:Math.atan2(bl.vy,bl.vx),t:0,life:crit?.22:.15,col:crit?"#ffd34a":"#ffffff",n:crit?9:6});if(crit){G.shake=Math.max(G.shake,3);G.hitStop=Math.max(G.hitStop||0,.045);}
@@ -2334,17 +2576,17 @@ function levelTheme(){var a=G?(G.act||1):1;return LEVEL_THEMES[(a-1)%LEVEL_THEME
    Each act gets a distinctive centerpiece around mid-floor (near the hero's spawn at 1200,900,
    but off it, so the run opens on a landmark) plus symmetric satellite structures for depth. */
 function landmarkSpecs(d){
-  var S=[1200,900]; // avoid the spawn radius
-  function off(x,y){var dx=x-1200,dy=y-900;return dx*dx+dy*dy>260*260;}
-  function find(a,b){for(var k=0;k<40;k++){var x=200+hash1(a*7.1+b+k*13)*2000,y=200+hash1(a*3.7+b*2+k*17)*1400;if(off(x,y))return [x,y];}return [x||300,y||300];}
+  var S=[ACX,ACY]; // avoid the spawn radius
+  function off(x,y){var dx=x-ACX,dy=y-ACY;return dx*dx+dy*dy>260*260;}
+  function find(a,b){for(var k=0;k<40;k++){var x=200+hash1(a*7.1+b+k*13)*(AW-400),y=200+hash1(a*3.7+b*2+k*17)*(AH-400);if(off(x,y))return [x,y];}return [x||300,y||300];}
   if(d==="choir")return [
-    {x:1200,y:150,k:"rosewindow"},   // great cathedral window over the north wall
+    {x:ACX,y:150,k:"rosewindow"},   // great cathedral window over the north wall
     {x:find(1,1)[0],y:find(1,1)[1],k:"altar",r:0.6},
     {x:find(2,2)[0],y:find(2,2)[1],k:"arch",r:0.2},
     {x:find(3,3)[0],y:find(3,3)[1],k:"arch",r:0.9}
   ];
   if(d==="drowned")return [
-    {x:1200,y:120,k:"templegate"},   // sunken temple facade across the top edge
+    {x:ACX,y:120,k:"templegate"},   // sunken temple facade across the top edge
     {x:find(1,4)[0],y:find(1,4)[1],k:"levicoral",r:0.5},
     {x:find(2,5)[0],y:find(2,5)[1],k:"levicoral",r:0.8}
   ];
@@ -2355,32 +2597,32 @@ function landmarkSpecs(d){
     {x:find(3,8)[0],y:find(3,8)[1],k:"statue",r:0.4}
   ];
   if(d==="static")return [
-    {x:1200,y:120,k:"tower"},        // a leaning transmission tower
+    {x:ACX,y:120,k:"tower"},        // a leaning transmission tower
     {x:find(1,9)[0],y:find(1,9)[1],k:"antenna",r:0.5},
     {x:find(2,10)[0],y:find(2,10)[1],k:"billboard",r:0.2}
   ];
   if(d==="stair")return [
-    {x:1200,y:120,k:"forgegate"},    // hell-forge gate
+    {x:ACX,y:120,k:"forgegate"},    // hell-forge gate
     {x:find(1,11)[0],y:find(1,11)[1],k:"brazier",r:0.5},
     {x:find(2,12)[0],y:find(2,12)[1],k:"brazier",r:0.9}
   ];
   if(d==="frost")return [ // BATCH 3 (B5): frozen reliquary
-    {x:1200,y:120,k:"icetree"},      // a great frozen tree at the head of the crypt
+    {x:ACX,y:120,k:"icetree"},      // a great frozen tree at the head of the crypt
     {x:find(1,15)[0],y:find(1,15)[1],k:"reliccase",r:0.5},
     {x:find(2,16)[0],y:find(2,16)[1],k:"icemono",r:0.8}
   ];
   if(d==="bog")return [ // BATCH 3 (B5): weeping bog
-    {x:1200,y:120,k:"bogwither"},    // a colossal withered willow
+    {x:ACX,y:120,k:"bogwither"},    // a colossal withered willow
     {x:find(1,17)[0],y:find(1,17)[1],k:"bogcauldron",r:0.5},
     {x:find(2,18)[0],y:find(2,18)[1],k:"bogtotem",r:0.8}
   ];
   if(d==="source")return [ // source (unchanged)
-    {x:1200,y:120,k:"oracle"},
+    {x:ACX,y:120,k:"oracle"},
     {x:find(1,13)[0],y:find(1,13)[1],k:"fount",r:0.5},
     {x:find(2,14)[0],y:find(2,14)[1],k:"fount",r:0.8}
   ];
   return [ // BATCH 3 (B5): void garden
-    {x:1200,y:120,k:"voidarch"},       // a ring archway of floating stones
+    {x:ACX,y:120,k:"voidarch"},       // a ring archway of floating stones
     {x:find(1,19)[0],y:find(1,19)[1],k:"voidbed",r:0.5},
     {x:find(2,20)[0],y:find(2,20)[1],k:"voidbed",r:0.8}
   ];
@@ -2859,11 +3101,17 @@ function decorateFloor(f,d){
 }
 function floorFor(th){
   if(FLOOR_CACHE[th.decor])return FLOOR_CACHE[th.decor];
-  var c=document.createElement("canvas");c.width=2400;c.height=1800;var f=c.getContext("2d");
+  /* B4 (E6): the floor canvas is now AWxAH; the biome painters keep their tuned
+     2400x1800 coordinate space and are scaled up (vector paths stay crisp), so
+     every pattern fills the bigger room unchanged. */
+  var c=document.createElement("canvas");c.width=AW;c.height=AH;var f=c.getContext("2d");
+  f.save();f.scale(AW/2400,AH/1800);
   /* BATCH 3 (B5): the three new biome floors join the painter table */
   var painter={choir:paintChoirFloor,drowned:paintDrownedFloor,gilded:paintGildedFloor,"static":paintStaticFloor,stair:paintStairFloor,source:paintSourceFloor,
     frost:paintFrostFloor,bog:paintBogFloor,void:paintVoidFloor}[th.decor]||paintChoirFloor;
-  painter(f);decorateFloor(f,th.decor);FLOOR_CACHE[th.decor]=c;return c;
+  painter(f);decorateFloor(f,th.decor);
+  f.restore();
+  FLOOR_CACHE[th.decor]=c;return c;
 }
 function tileGrid(f,ts,colA,colB,grout,jitter){
   for(var y=0;y<1800;y+=ts)for(var x=0;x<2400;x+=ts){
@@ -3017,19 +3265,19 @@ function drawWalls(th,t){
     frost:"#14202e",bog:"#0e1a08",void:"#150e26"}[d]||"#171022"; /* BATCH 3 (B5) */
   var trim={choir:"rgba(139,92,246,.45)",drowned:"rgba(60,200,220,.45)",gilded:"rgba(255,215,0,.6)",static:"rgba(200,200,230,.4)",stair:"rgba(255,110,50,.6)",source:"rgba(200,160,60,.7)",
     frost:"rgba(190,225,255,.5)",bog:"rgba(140,230,100,.45)",void:"rgba(180,140,255,.5)"}[d];
-  ctx.fillStyle=wallCol;ctx.fillRect(0,0,2400,TH);ctx.fillRect(0,1800-TH,2400,TH);ctx.fillRect(0,0,TH,1800);ctx.fillRect(2400-TH,0,TH,1800);
-  ctx.fillStyle=brickPat(wallCol,d==="source");ctx.fillRect(0,0,2400,TH);ctx.fillRect(0,1800-TH,2400,TH);ctx.fillRect(0,0,TH,1800);ctx.fillRect(2400-TH,0,TH,1800);
+  ctx.fillStyle=wallCol;ctx.fillRect(0,0,AW,TH);ctx.fillRect(0,AH-TH,AW,TH);ctx.fillRect(0,0,TH,AH);ctx.fillRect(AW-TH,0,TH,AH); /* B4 (E6): AW/AH */
+  ctx.fillStyle=brickPat(wallCol,d==="source");ctx.fillRect(0,0,AW,TH);ctx.fillRect(0,AH-TH,AW,TH);ctx.fillRect(0,0,TH,AH);ctx.fillRect(AW-TH,0,TH,AH);
   // lit inner face of the wall (so the boundary reads even under the vignette), then the trim line
-  ctx.fillStyle="rgba(255,255,255,.08)";ctx.fillRect(TH-8,TH-8,2400-TH*2+16,8);ctx.fillRect(TH-8,TH-8,8,1800-TH*2+16);
-  ctx.fillStyle="rgba(0,0,0,.45)";ctx.fillRect(TH,1800-TH-6,2400-TH*2,6);ctx.fillRect(2400-TH-6,TH,6,1800-TH*2);
-  ctx.strokeStyle="rgba(0,0,0,.6)";ctx.lineWidth=5;ctx.strokeRect(TH,TH,2400-TH*2,1800-TH*2);ctx.strokeStyle=trim;ctx.lineWidth=1.5;ctx.strokeRect(TH-1.5,TH-1.5,2400-TH*2+3,1800-TH*2+3);
-  var sh=ctx.createLinearGradient(0,TH,0,TH+40);sh.addColorStop(0,"rgba(0,0,0,.5)");sh.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=sh;ctx.fillRect(TH,TH,2400-TH*2,40);
+  ctx.fillStyle="rgba(255,255,255,.08)";ctx.fillRect(TH-8,TH-8,AW-TH*2+16,8);ctx.fillRect(TH-8,TH-8,8,AH-TH*2+16);
+  ctx.fillStyle="rgba(0,0,0,.45)";ctx.fillRect(TH,AH-TH-6,AW-TH*2,6);ctx.fillRect(AW-TH-6,TH,6,AH-TH*2);
+  ctx.strokeStyle="rgba(0,0,0,.6)";ctx.lineWidth=5;ctx.strokeRect(TH,TH,AW-TH*2,AH-TH*2);ctx.strokeStyle=trim;ctx.lineWidth=1.5;ctx.strokeRect(TH-1.5,TH-1.5,AW-TH*2+3,AH-TH*2+3);
+  var sh=ctx.createLinearGradient(0,TH,0,TH+40);sh.addColorStop(0,"rgba(0,0,0,.5)");sh.addColorStop(1,"rgba(0,0,0,0)");ctx.fillStyle=sh;ctx.fillRect(TH,TH,AW-TH*2,40);
   // wall blocks / pilasters every 120px
   ctx.fillStyle="rgba(0,0,0,.35)";
-  for(var x=0;x<2400;x+=120){ctx.fillRect(x,0,2,TH);ctx.fillRect(x,1800-TH,2,TH);}
-  for(var y=0;y<1800;y+=120){ctx.fillRect(0,y,TH,2);ctx.fillRect(2400-TH,y,TH,2);}
+  for(var x=0;x<AW;x+=120){ctx.fillRect(x,0,2,TH);ctx.fillRect(x,AH-TH,2,TH);}
+  for(var y=0;y<AH;y+=120){ctx.fillRect(0,y,TH,2);ctx.fillRect(AW-TH,y,TH,2);}
   /* corner pillars: a squared stone post, bevelled, topped with a lit brazier bowl */
-  var pc=[[0,0],[2400,0],[0,1800],[2400,1800]];
+  var pc=[[0,0],[AW,0],[0,AH],[AW,AH]];
   for(var ci=0;ci<4;ci++){var cx0=pc[ci][0],cy0=pc[ci][1],S=TH*1.5;
     ctx.fillStyle="rgba(0,0,0,.45)";ctx.fillRect(cx0-S/2+(cx0?-7:7),cy0-S/2+(cy0?-7:7),S,S);
     ctx.fillStyle=d==="source"?"#a89868":"#4a3d60";ctx.fillRect(cx0-S/2,cy0-S/2,S,S);ctx.strokeStyle="rgba(0,0,0,.7)";ctx.lineWidth=3;ctx.strokeRect(cx0-S/2,cy0-S/2,S,S);
@@ -3045,9 +3293,9 @@ function drawWalls(th,t){
     ctx.fillStyle="#ffd27a";ctx.beginPath();ctx.ellipse(cx0,cy0-2,4.5,5+cf*3,0,0,7);ctx.fill();
     ctx.fillStyle="#fff6d8";ctx.beginPath();ctx.ellipse(cx0,cy0,2,3,0,0,7);ctx.fill();}
   // wall-mounted lights every 240px (torches / lanterns / neon / sconces), animated
-  for(var i=0;i<10;i++){var lx=120+i*240;
-    wallLight(d,lx,TH,0,t+i);wallLight(d,lx,1800-TH,1,t+i*1.3);
-    if(i<7){var ly=120+i*240;wallLight(d,TH,ly,2,t+i*0.7);wallLight(d,2400-TH,ly,3,t+i*1.1);}
+  for(var i=0;i<16;i++){var lx=120+i*240; /* B4 (E6): more sconces around the bigger room */
+    wallLight(d,lx,TH,0,t+i);wallLight(d,lx,AH-TH,1,t+i*1.3);
+    if(i<11){var ly=120+i*240;wallLight(d,TH,ly,2,t+i*0.7);wallLight(d,AW-TH,ly,3,t+i*1.1);}
   }
 }
 function wallLight(d,x,y,side,t){
@@ -3073,8 +3321,8 @@ function drawZoneDecor(cam){
   var t=G?G.t:0,th=levelTheme();
   if(!DECOR_LIST){
     DECOR_LIST=[];var kept=[];
-    for(var k=0;k<300;k++){
-      var ax=hash1(k*3+1)*2280+60,ay=hash1(k*3+2)*1680+60;
+    for(var k=0;k<480;k++){ /* B4 (E6): 300->480 props so the bigger floor stays dressed */
+      var ax=hash1(k*3+1)*(AW-120)+60,ay=hash1(k*3+2)*(AH-120)+60;
       var isC=k>=170;
       if(isC&&(k%3!==0))continue;
       if(!isC&&(k%2===1)&&k>60)continue;
@@ -3086,9 +3334,9 @@ function drawZoneDecor(cam){
   }
   for(var n=0;n<DECOR_LIST.length;n++){
     var i=DECOR_LIST[n];
-    var wx=hash1(i*3+1)*2280+60,wy=hash1(i*3+2)*1680+60;
+    var wx=hash1(i*3+1)*(AW-120)+60,wy=hash1(i*3+2)*(AH-120)+60;
     if(wx<cam.x-60||wx>cam.x+W+60||wy<cam.y-60||wy>cam.y+H+60)continue;
-    var r=hash1(i*3+3),zx=wx<1200?0:1,zy=wy<900?0:1;
+    var r=hash1(i*3+3),zx=wx<ACX?0:1,zy=wy<ACY?0:1;
     ctx.save();ctx.translate(wx,wy);
     if(i>=170)drawClutter(th.decor,r,i,t);else drawThemeDecor(th,r,i,t,zx,zy);
     ctx.restore();
@@ -3292,7 +3540,7 @@ function drawAmbient(th,t,rcam){
   var moteCol={choir:"rgba(200,180,255,",drowned:"rgba(140,230,240,",gilded:"rgba(255,230,150,",static:"rgba(220,220,255,",stair:"rgba(255,170,100,",source:"rgba(255,255,255,",
     frost:"rgba(220,240,255,",bog:"rgba(190,255,160,",void:"rgba(210,180,255,"}[d]||"rgba(255,255,255,"; /* BATCH 3 (B5) */
   for(var m2=0;m2<26;m2++){
-    var mx=(hash1(m2*5.1)*2400+rcam.x*0.12)%W,my=((hash1(m2*9.3)*H+t*(8+hash1(m2)*10))%H);
+    var mx=(hash1(m2*5.1)*AW+rcam.x*0.12)%W,my=((hash1(m2*9.3)*H+t*(8+hash1(m2)*10))%H);
     ctx.fillStyle=moteCol+(0.25+0.15*Math.sin(t*2+m2))+")";
     ctx.beginPath();ctx.arc(mx,my,1+hash1(m2*2.2)*1.8,0,7);ctx.fill();
   }
@@ -3364,7 +3612,7 @@ function brickPat2(g,col,bright){
   return g.createPattern(c,"repeat");
 }
 function drawWorldEdge(th,rcam){
-  var WW=2400,HH=1800,R=EDGE_R,x0=rcam.x-40,y0=rcam.y-40,x1=rcam.x+W+40,y1=rcam.y+H+40;
+  var WW=AW,HH=AH,R=EDGE_R,x0=rcam.x-40,y0=rcam.y-40,x1=rcam.x+W+40,y1=rcam.y+H+40; /* B4 (E6) */
   if(x0>=0&&y0>=0&&x1<=WW&&y1<=HH)return; /* fully inside: nothing to draw */
   var E=edgeStrips(th),i;
   ctx.fillStyle=E.far;
@@ -3512,6 +3760,16 @@ function drawHero(){
   ctx.rotate(lean);ctx.scale(sx,sy);
   ctx.translate(-Math.cos(h.face)*h.kick*3,-Math.sin(h.face)*h.kick*3);
   renderAngel(s,Math.sin(h.walkT*6)*4+Math.sin(tt*2.2)*1.5+(moving?5:0),(moving?step*3:0)+Math.sin(h.walkT*6)*1.5+Math.sin(tt*2)*1.2,tt);
+  /* BATCH 4 (D5): the worn gear paints over the skin — weapon shape, helm, chest, boots */
+  drawGearLooks(tt);
+  /* BATCH 4 (A1): the Warden Blade carries a visible greatsword, swept on a swing */
+  if(h.klass==="melee"){
+    ctx.save();
+    var sw=h.swingT>0?Math.sin((0.18-h.swingT)/0.18*Math.PI)*1.6:0;
+    ctx.rotate(-sw*.6*Math.cos(h.face));ctx.translate(14,10-Math.abs(sw)*3);
+    drawWeaponBody("greataxe",dtCol(heroMeleeDtype()),tt);
+    ctx.restore();
+  }
   ctx.restore();
   if(h.aegisT>0){var pul=1+Math.sin(tt*10)*.04;ctx.save();ctx.translate(h.x,h.y);ctx.globalAlpha=Math.min(1,h.aegisT)*.75;
     ctx.strokeStyle="#5ad2ff";ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,0,40*pul,0,7);ctx.stroke();
@@ -3849,6 +4107,63 @@ function drawWeaponBody(kind,accent,tt){
     ctx.fillStyle=accent;ctx.fillRect(-6,-30,12,2);
   }
   ctx.restore();
+}
+/* ---------- BATCH 4 (D5): GEAR LOOKS — worn pieces drawn on the hero ----------
+   Distinct silhouettes per slot, colours by tier: weapon = the actual blade shape
+   (sized by tier), helm = crest/horn crown over the mask, chest = plate/mantle with
+   a tier-coloured clasp, boots = glowing greaves at the hem, ring = a small band on
+   the hand, amulet = a gem at the chest. Works in-game (drawHero, via drawGearLooks)
+   and on the paper doll (drawHeroPreview) — same painter, same coordinate space. */
+function tierHex(t){return TIERS[Math.max(0,Math.min(3,t||0))].col;}
+function drawGearLooks(tt){
+  var bob=0,tc;
+  var w=SAVE.gear&&SAVE.gear.weapon;
+  if(w){ /* the worn weapon replaces the skin weapon: shape by tier, colour by type/tier */
+    tc=w.dType?dtCol(w.dType):tierHex(w.tierIdx);
+    var kinds=["sword","sword","axe","greataxe"]; /* common..legendary */
+    ctx.save();ctx.translate(-17,6);ctx.rotate(-0.35+Math.sin((tt||0)*1.6)*0.04);
+    drawWeaponBody(kinds[Math.max(0,Math.min(3,w.tierIdx))],tc,tt||0);
+    ctx.restore();
+  }
+  var he=SAVE.gear&&SAVE.gear.helm;
+  if(he){tc=tierHex(he.tierIdx);
+    ctx.save();ctx.translate(0,-25+bob);
+    if(he.tierIdx>=2){ /* epic/legendary: winged crown */
+      ctx.strokeStyle=tc;ctx.lineWidth=1.6;ctx.lineCap="round";
+      ctx.beginPath();ctx.moveTo(-8,-2);ctx.quadraticCurveTo(-11,-9,-16,-8);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(8,-2);ctx.quadraticCurveTo(11,-9,16,-8);ctx.stroke();
+      ctx.fillStyle=tc;ctx.beginPath();ctx.arc(-16,-8,1.4,0,7);ctx.fill();ctx.beginPath();ctx.arc(16,-8,1.4,0,7);ctx.fill();}
+    else{ /* common/rare: brow band + short crest */
+      ctx.strokeStyle=tc;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-7,0);ctx.lineTo(7,0);ctx.stroke();
+      ctx.fillStyle=tc;ctx.beginPath();ctx.moveTo(-2,-1);ctx.lineTo(0,-7-(he.tierIdx===1?3:0));ctx.lineTo(2,-1);ctx.closePath();ctx.fill();}
+    ctx.restore();
+  }
+  var ch=SAVE.gear&&SAVE.gear.chest;
+  if(ch){tc=tierHex(ch.tierIdx);
+    ctx.save();ctx.globalAlpha=.9;
+    if(ch.tierIdx>=2){ /* epic+: bright chest plate with a clasp */
+      ctx.fillStyle=tc;ctx.globalAlpha=.35;ctx.fillRect(-7,-6+bob,14,13);
+      ctx.globalAlpha=1;ctx.strokeStyle=tc;ctx.lineWidth=1.4;ctx.strokeRect(-7,-6+bob,14,13);}
+    else{ctx.strokeStyle=tc;ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(-10,-6+bob);ctx.quadraticCurveTo(0,-11+bob,10,-6+bob);ctx.stroke();}
+    ctx.fillStyle=tc;ctx.beginPath();ctx.arc(0,-7+bob,1.5,0,7);ctx.fill(); /* clasp gem */
+    ctx.restore();
+  }
+  var bo=SAVE.gear&&SAVE.gear.boots;
+  if(bo){tc=tierHex(bo.tierIdx);
+    ctx.fillStyle=tc;ctx.beginPath();ctx.moveTo(-9,12);ctx.lineTo(-5,12);ctx.lineTo(-5,16);ctx.lineTo(-9,16);ctx.closePath();ctx.fill();
+    ctx.beginPath();ctx.moveTo(5,12);ctx.lineTo(9,12);ctx.lineTo(9,16);ctx.lineTo(5,16);ctx.closePath();ctx.fill();
+    if(bo.tierIdx>=2){ctx.fillStyle=hexA(tc,.5);ctx.fillRect(-9,16,4,2);ctx.fillRect(5,16,4,2);} /* glowing soles */
+  }
+  var ri=SAVE.gear&&SAVE.gear.ring;
+  if(ri){tc=tierHex(ri.tierIdx);
+    ctx.strokeStyle=tc;ctx.lineWidth=1.4;ctx.beginPath();ctx.arc(8,4,2.4,0,7);ctx.stroke();
+    ctx.fillStyle=hexA(tc,.8);ctx.beginPath();ctx.arc(8,4,1,0,7);ctx.fill();
+  }
+  var am=SAVE.gear&&SAVE.gear.amulet;
+  if(am){tc=tierHex(am.tierIdx);
+    ctx.strokeStyle=hexA(tc,.7);ctx.lineWidth=1;ctx.beginPath();ctx.arc(0,-2+bob,4.6,0.5,2.6);ctx.stroke();
+    ctx.fillStyle=tc;ctx.save();ctx.translate(0,2+bob);ctx.rotate(Math.PI/4);ctx.fillRect(-1.8,-1.8,3.6,3.6);ctx.restore();
+  }
 }
 function drawWing(side,base,tip,flap,tt,style){
   // side -1 = left (black), +1 = right (white). Reference silhouette,
@@ -4357,14 +4672,15 @@ function drawWorld(){
   drawFx();
   drawShips();
   for(var b=0;b<G.bullets.length;b++){var bl=G.bullets[b];
+    var bc=dtCol(bl.dType),bgc=dtIs(bl.dType)==="physical"?"#4c1d95":"rgba(30,12,60,.9)"; /* B2: typed bolts wear their colour */
     ctx.save();ctx.globalCompositeOperation="lighter";ctx.lineCap="round";
-    ctx.strokeStyle="rgba(196,181,253,.55)";ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(bl.x-bl.vx*.045,bl.y-bl.vy*.045);ctx.lineTo(bl.x,bl.y);ctx.stroke();
+    ctx.strokeStyle=hexA(bc,.55);ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(bl.x-bl.vx*.045,bl.y-bl.vy*.045);ctx.lineTo(bl.x,bl.y);ctx.stroke();
     ctx.strokeStyle="rgba(255,255,255,.7)";ctx.lineWidth=2.4;ctx.beginPath();ctx.moveTo(bl.x-bl.vx*.03,bl.y-bl.vy*.03);ctx.lineTo(bl.x,bl.y);ctx.stroke();ctx.restore();
-    if(G.bullets.length<40)glow(bl.x,bl.y,17,"#c4b5fd",.9);
+    if(G.bullets.length<40)glow(bl.x,bl.y,17,bc,.9);
     /* BATCH 3 (C9): dark rim + bright core so hero bolts read on pale floors */
     ctx.fillStyle="rgba(30,12,60,.9)";ctx.beginPath();ctx.arc(bl.x,bl.y,7.4,0,7);ctx.fill();
-    ctx.fillStyle="#4c1d95";ctx.beginPath();ctx.arc(bl.x,bl.y,6.4,0,7);ctx.fill();
-    ctx.fillStyle="#a78bfa";ctx.beginPath();ctx.arc(bl.x,bl.y,4.6,0,7);ctx.fill();
+    ctx.fillStyle=bgc;ctx.beginPath();ctx.arc(bl.x,bl.y,6.4,0,7);ctx.fill();
+    ctx.fillStyle=bc;ctx.beginPath();ctx.arc(bl.x,bl.y,4.6,0,7);ctx.fill();
     ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(bl.x,bl.y,2.6,0,7);ctx.fill();}
   for(var q=0;q<G.eBullets.length;q++){var eb=G.eBullets[q];
     /* BATCH 3 (B3): feathers draw as small quills; all enemy shots get a saturated
@@ -4706,6 +5022,9 @@ function drawHeroPreview(cx,cy,s){
   var sc=arguments.length>3?arguments[3]:2.1;
   ctx.save();ctx.translate(cx,cy);ctx.scale(sc,sc);
   renderAngel(s,Math.sin(lobbyDrift*0.06)*3,Math.sin(lobbyDrift*0.05)*1.2,lobbyDrift*0.02);
+  /* B4 (A1/D5): preview reflects the class blade and worn gear looks */
+  if(klassNow()==="melee"){ctx.save();ctx.translate(14,10);drawWeaponBody("greataxe",dtCol(heroMeleeDtype()),lobbyDrift*0.02);ctx.restore();}
+  drawGearLooks(lobbyDrift*0.02);
   ctx.restore();
 }
 /* ---------- ANGELIC MENU RESTYLE (Nov 29): celestial backdrop + shrine-window
@@ -4800,6 +5119,36 @@ function drawAngelicBackdrop(){
   hg.addColorStop(0,"rgba(255,230,150,.18)");hg.addColorStop(.65,"rgba(255,215,0,.05)");hg.addColorStop(1,"rgba(255,215,0,0)");
   ctx.fillStyle=hg;ctx.beginPath();ctx.arc(W/2,320,150,0,7);ctx.fill();
 }
+/* ---------- BATCH 4 (A1): class pick UI — one geometry source, desktop + LAND ---------- */
+function klassRectLand(){var B=lobbyBoxes();return {x:B.stats.x,y:B.stats.y+B.stats.h+10,w:B.stats.w,h:56};} /* LEAD FIX: under the stats panel, clear of the gate selector */
+function klassToggle(){SAVE.klass=(SAVE.klass==="melee")?"ranged":"melee";saveWrite();SFX.buy();return true;}
+function drawKlassPick(x,y,w,h){
+  var me=SAVE.klass==="melee";
+  var half=Math.floor((w-14)/2);
+  ctx.save();
+  ctx.fillStyle="rgba(10,6,22,.72)";
+  if(ctx.roundRect){ctx.beginPath();ctx.roundRect(x,y,w,h,12);ctx.fill();ctx.strokeStyle=ctx.roundRect?"rgba(196,181,253,.4)":"#000";}else ctx.fillRect(x,y,w,h);
+  ctx.strokeStyle="rgba(196,181,253,.4)";ctx.lineWidth=1;ctx.strokeRect(x,y,w,h);
+  ctx.restore();
+  ctx.textAlign="center";ctx.textBaseline="middle";
+  var narrow=half<230; /* B4 fix (lead): compact labels unless the plate is wide enough for the long names */
+  var lab=narrow?[["RANGED",!me],["MELEE",me]]:[["WRAITHLIT · RANGED",!me],["WARDEN BLADE · MELEE",me]];
+  for(var i=0;i<2;i++){
+    var bx=x+6+i*(half+2),by=y+6,bh=h-12,bw=half-4;
+    ctx.fillStyle=lab[i][1]?"#6d28d9":"rgba(60,40,90,.5)";
+    ctx.fillRect(bx,by,bw,bh);
+    ctx.strokeStyle=lab[i][1]?"#ffd700":"#4a3a5f";ctx.lineWidth=2;ctx.strokeRect(bx,by,bw,bh);
+    ctx.fillStyle=lab[i][1]?"#fff":"#8b7bb8";
+    var fs=15;ctx.font="bold "+fs+"px Nunito, 'Trebuchet MS', sans-serif";
+    while(fs>9&&ctx.measureText(lab[i][0]).width>bw-12){fs--;ctx.font="bold "+fs+"px Nunito, 'Trebuchet MS', sans-serif";} /* shrink to fit the button */
+    ctx.fillText(lab[i][0],bx+bw/2,by+bh/2);
+  }
+  ctx.textBaseline="alphabetic";
+}
+function drawKlassPickLand(){
+  var r=klassRectLand();
+  drawKlassPick(r.x,r.y,r.w,r.h);
+}
 function lobbyBoxes(){ /* LANDSCAPE lobby layout (Dec 3): single source of truth for drawLobbyLand + lobby taps */
   var colW=280,gap=20,halfW=Math.round((colW*2+gap)/2),bx=Math.round(W/2+230);
   return {bx:bx,
@@ -4846,6 +5195,7 @@ function drawLobbyLand(){
   ctx.fillStyle="#e8dff5";fitFont(runTxt,11.5,false,sInW);ctx.fillText(runTxt,B.stats.x+24,B.stats.y+84);
   var bestTxt="Best run "+fmt(SAVE.best)+" kills \u00b7 Deepest gate "+maxGate();
   fitFont(bestTxt,11.5,false,sInW);ctx.fillText(bestTxt,B.stats.x+24,B.stats.y+120);
+  drawKlassPickLand(); /* B4 A1: class pick plate under the stats block */
   /* skin name under hero: two short lines that stay inside the left half */
   var capW=Math.max(200,(B.bx-290)-48);
   ctx.textAlign="center";ctx.fillStyle="#ffe9a0";fitFont(s.name,12.5,true,capW);ctx.fillText(s.name,B.hero.x,640);
@@ -4888,6 +5238,10 @@ function drawLobby(){
   ctx.shadowBlur=0;
   ctx.fillStyle="#cbb6ff";ctx.font="20px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("W R A I T H L I T",W/2,182);
   drawHeroPreview(W/2,320,s);
+  /* BATCH 4 (A1): class pick plate — RANGED (default) / MELEE, click to swap.
+     B4 FIX: was at y=636 where it overlapped the WARDROBE/HOW-TO row (y=640) and its
+     tap check stole the upper halves of both buttons. Moved to the free right column. */
+  drawKlassPick(W/2+180,706,165,54);
   /* celestial plates: soft glowing slabs instead of hard rect panels */
   ctx.save();
   ctx.fillStyle="rgba(10,6,22,.72)";
@@ -4896,6 +5250,7 @@ function drawLobby(){
   ctx.strokeStyle="rgba(196,181,253,.4)";ctx.lineWidth=1;ctx.stroke();
   ctx.restore();
   ctx.fillStyle="#e8dff5";ctx.font="18px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(s.name+" — "+s.desc,W/2,390);
+  ctx.fillStyle="#c4b5fd";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("CLASS: "+KLASSES[klassNow()].name,W/2,414); /* B4 A1 */
   // stats
   ctx.save();
   ctx.fillStyle="rgba(10,6,22,.72)";
@@ -4991,16 +5346,25 @@ function drawTalents(){
   drawBackground();
   ctx.textAlign="center";ctx.fillStyle="#e8dff5";ctx.font="bold 34px Cinzel, Georgia, serif";ctx.fillText("SKILL TREE",W/2,70);
   ctx.fillStyle="#ffd700";ctx.font="bold 18px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("◉ "+fmt(SAVE.gold)+" gold",W/2,100);
-  for(var i=0;i<TAL_TABS.length;i++){var tx=30+i*165,on=i===TAL_TAB,tym=my(116),th_=MBTN_H(44);
-    ctx.fillStyle=on?"#6d28d9":"rgba(139,92,246,.2)";ctx.fillRect(tx,tym,155,th_);ctx.strokeStyle=on?"#ffd700":"#8b5cf6";ctx.lineWidth=2;ctx.strokeRect(tx,tym,155,th_);
-    ctx.fillStyle="#fff";ctx.font="bold 16px Nunito, 'Trebuchet MS', sans-serif";ctx.textBaseline="middle";ctx.fillText(TAL_TABS[i],tx+77,tym+th_/2);ctx.textBaseline="alphabetic";}
+  /* B4 (C4): 5 tabs now — compute the pitch so they always fit the width */
+  var tN=TAL_TABS.length,tw2=Math.floor((W-60)/tN);
+  for(var i=0;i<tN;i++){var tx=30+i*(tw2+6),on=i===TAL_TAB,tym=my(116),th_=MBTN_H(44);
+    ctx.fillStyle=on?"#6d28d9":"rgba(139,92,246,.2)";ctx.fillRect(tx,tym,tw2,th_);ctx.strokeStyle=on?"#ffd700":"#8b5cf6";ctx.lineWidth=2;ctx.strokeRect(tx,tym,tw2,th_);
+    ctx.fillStyle="#fff";ctx.font="bold "+Math.min(16,Math.floor(tw2/9))+"px Nunito, 'Trebuchet MS', sans-serif";ctx.textBaseline="middle";
+    var tl2=TAL_TABS[i];while(ctx.measureText(tl2).width>tw2-8&&tl2.length>3)tl2=tl2.slice(0,-2);
+    ctx.fillText(tl2,tx+tw2/2,tym+th_/2);ctx.textBaseline="alphabetic";}
   var rows=talRows();
-  for(var j=0;j<rows.length;j++){var t=rows[j],y=my(176+j*108),rk=talRank(t.id),un=talUnlocked(t),mx=rk>=t.max,ca=!mx&&un&&SAVE.gold>=talCost(t);
-    panel(40,y,W-80,98);
-    ctx.textAlign="left";ctx.fillStyle=un?"#e8dff5":"#6b5a8a";ctx.font="bold 20px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(t.name,60,y+30);
-    ctx.fillStyle=un?"#b8a8d8":"#5a4a7a";ctx.font="15px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(un?t.desc:"Locked: needs "+talById(t.req[0]).name+" rank "+t.req[1],60,y+56);
-    for(var p=0;p<t.max;p++){ctx.fillStyle=p<rk?"#ffd700":"#3a2a4d";ctx.fillRect(60+p*22,y+68,18,10);}
-    var bx=W-220,by=y+22,bh_=MBTN_H(54);
+  /* B4 (C4): rows scale to fit the tab — the 10-node MASTERY compresses panel+content
+     instead of drawing 98px panels on a 62px pitch (they overlapped at 1440x900) */
+  var rPitch=Math.min(108,Math.floor((my(H-96)-my(176))/Math.max(1,rows.length)));
+  var rowH=Math.max(54,Math.min(98,rPitch-8)),tall=rowH>=80;
+  var bh_=Math.min(MBTN_H(54),rowH-8);
+  for(var j=0;j<rows.length;j++){var t=rows[j],y=my(176+j*rPitch),rk=talRank(t.id),un=talUnlocked(t),mx=rk>=t.max,ca=!mx&&un&&SAVE.gold>=talCost(t);
+    panel(40,y,W-80,rowH);
+    ctx.textAlign="left";ctx.fillStyle=un?"#e8dff5":"#6b5a8a";ctx.font="bold "+(tall?20:16)+"px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(t.name,60,y+(tall?30:Math.round(rowH*0.34)));
+    ctx.fillStyle=un?"#b8a8d8":"#5a4a7a";ctx.font=(tall?15:12)+"px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(un?t.desc:"Locked: needs "+talById(t.req[0]).name+" rank "+t.req[1],60,y+(tall?56:Math.round(rowH*0.72)));
+    for(var p=0;p<t.max;p++){ctx.fillStyle=p<rk?"#ffd700":"#3a2a4d";ctx.fillRect(60+p*22,y+(tall?68:rowH-12),18,tall?10:8);}
+    var bx=W-220,by=y+(rowH-bh_)/2;
     ctx.fillStyle=mx?"rgba(255,215,0,.15)":ca?"#6d28d9":"rgba(60,40,90,.5)";ctx.fillRect(bx,by,160,bh_);ctx.strokeStyle=mx?"#ffd700":ca?"#ffd700":"#4a3a5f";ctx.lineWidth=2;ctx.strokeRect(bx,by,160,bh_);
     ctx.fillStyle=mx?"#ffd700":ca?"#fff":"#8b7bb8";ctx.font="bold 16px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
     ctx.fillText(mx?"MAXED":!un?"LOCKED":"◉ "+fmt(talCost(t)),bx+80,by+bh_/2);ctx.textBaseline="alphabetic";}
@@ -5013,9 +5377,13 @@ var TAL_TOAST=0;
 function handleTalentTap(p){
   if(LAND){talTapLand(p);return;}
   if(hitBtn(W/2-140,my(H-84),280,MBTN_H(56),p)){STATE="lobby";return;}
-  for(var i=0;i<TAL_TABS.length;i++)if(hitBtn(30+i*165,MY(116),155,MBTN_H(44),p)){TAL_TAB=i;return;}
+  /* B4 (C4): tap targets match the 5-tab desktop layout exactly */
+  {var tN2=TAL_TABS.length,tw3=Math.floor((W-60)/tN2);
+   for(var i=0;i<tN2;i++)if(hitBtn(30+i*(tw3+6),MY(116),tw3,MBTN_H(44),p)){TAL_TAB=i;return;}}
   var rows=talRows();
-  for(var j=0;j<rows.length;j++){if(hitBtn(W-220,MY(176+j*108)+22,160,MBTN_H(54),p)){talBuy(rows[j]);return;}}
+  var rPitch2=Math.min(108,Math.floor((my(H-96)-my(176))/Math.max(1,rows.length))); /* B4 (C4): matches draw pitch */
+  var rowH2=Math.max(54,Math.min(98,rPitch2-8)),bh2=Math.min(MBTN_H(54),rowH2-8);
+  for(var j=0;j<rows.length;j++){if(hitBtn(W-220,MY(176+j*rPitch2)+(rowH2-bh2)/2,160,bh2,p)){talBuy(rows[j]);return;}}
 }
 function bigBtn(x,y,w,h,label,primary){
   ctx.fillStyle=primary?"#6d28d9":"rgba(139,92,246,.2)";
@@ -5661,7 +6029,7 @@ function drawCharLand(){
   ctx.fillStyle=g0;ctx.fillRect(100,th+10,220,330);
   drawHeroPreview(L.hero.x,L.hero.y+54,s,1.7);
   ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font=UF(12.5,true);
-  ctx.fillText(s.name+"  \u00b7  LV "+(G?G.hero.level:1),L.hero.x,L.stats.y-10);
+  fitFont(s.name+"  \u00b7  LV "+(G?G.hero.level:1)+"  \u00b7  "+KLASSES[klassNow()].name,12.5,true,260);ctx.fillText(s.name+"  \u00b7  LV "+(G?G.hero.level:1)+"  \u00b7  "+KLASSES[klassNow()].name,L.hero.x,L.stats.y-10);
   for(var k in L.slots){
     var sp=L.slots[k],it=SAVE.gear[k],sel=CHAR.sel===k;
     rrect(sp.x,sp.y,L.slotS,L.slotS,12);ctx.fillStyle="rgba(10,6,20,.92)";ctx.fill();
@@ -5831,21 +6199,30 @@ function shopTapLand(p){
 }
 /* SKILL TREE */
 function talLay(){var th=TH(),tabY=th+14,tabH=th-4,top=tabY+tabH+12,n=Math.max(1,talRows().length),pitch=Math.floor((H-8-top)/n);
-  return {tabY:tabY,tabH:tabH,top:top,pitch:pitch,rowH:pitch-8,tw:Math.floor((W-32-36)/4)};}
+  return {tabY:tabY,tabH:tabH,top:top,pitch:pitch,rowH:pitch-8,tw:Math.floor((W-32-36)/TAL_TABS.length)};} /* B4 (C4): 5 tabs */
 function talBtnRect(T,j){return {x:W-16-14-240,y:T.top+j*T.pitch+(T.rowH-Math.min(T.rowH-8,TH()-4))/2,w:240,h:Math.min(T.rowH-8,TH()-4)};}
 function drawTalentsLand(){
   var T=talLay();drawBackground();
   screenTitle("SKILL TREE");drawBack("\u2190 BACK");hdrCur();
-  for(var i=0;i<TAL_TABS.length;i++){var on=i===TAL_TAB;mBtn(16+i*(T.tw+12),T.tabY,T.tw,T.tabH,TAL_TABS[i],{fill:on?"#6d28d9":"rgba(10,6,20,.9)",stroke:on?"#ffd700":"rgba(139,92,246,.6)",on:on,col:on?"#fff":"#b8a8d8",size:14});}
+  for(var i=0;i<TAL_TABS.length;i++){var on=i===TAL_TAB;
+    var lab=TAL_TABS[i];mBtn(16+i*(T.tw+12),T.tabY,T.tw,T.tabH,lab,{fill:on?"#6d28d9":"rgba(10,6,20,.9)",stroke:on?"#ffd700":"rgba(139,92,246,.6)",on:on,col:on?"#fff":"#b8a8d8",size:lab.length>7?11:14});} /* B4 (C4): shrink long labels at 5 tabs */
   var rows=talRows();
   for(var j=0;j<rows.length;j++){
     var t=rows[j],y=T.top+j*T.pitch,rk=talRank(t.id),un=talUnlocked(t),mx=rk>=t.max,ca=!mx&&un&&SAVE.gold>=talCost(t),rw=W-32;
     rrect(16,y,rw,T.rowH,12);ctx.fillStyle="#0a0614";ctx.fill();ctx.strokeStyle=un?"rgba(139,92,246,.7)":"rgba(80,60,110,.5)";ctx.lineWidth=1.5;rrect(16,y,rw,T.rowH,12);ctx.stroke();
-    var tw=rw-250-60;
-    ctx.textAlign="left";ctx.fillStyle=un?"#f3edff":"#7b6a9a";fitFont(t.name,15,true,tw);ctx.fillText(t.name,34,y+T.rowH*0.34);
-    ctx.fillStyle=un?"#c4b8e0":"#6b5a8a";fitFont(un?t.desc:"Locked: needs "+talById(t.req[0]).name+" rank "+t.req[1],11.5,false,tw);
-    ctx.fillText(un?t.desc:"Locked: needs "+talById(t.req[0]).name+" rank "+t.req[1],34,y+T.rowH*0.62);
+    var tw=rw-250-60,dsc=un?t.desc:"Locked: needs "+talById(t.req[0]).name+" rank "+t.req[1];
+    ctx.textAlign="left";
+    if(T.rowH<48){ /* LEAD FIX: compact rows (10-node MASTERY on a phone): name+rank and description side by side, no pips */
+      ctx.textBaseline="middle";
+      var nm=t.name+"  "+rk+"/"+t.max;
+      ctx.fillStyle=un?"#f3edff":"#7b6a9a";fitFont(nm,13,true,Math.floor(tw*0.38));ctx.fillText(nm,30,y+T.rowH/2);
+      ctx.fillStyle=un?"#c4b8e0":"#6b5a8a";fitFont(dsc,11,false,Math.floor(tw*0.6));ctx.fillText(dsc,30+Math.floor(tw*0.4),y+T.rowH/2);
+      ctx.textBaseline="alphabetic";
+    }else{
+    ctx.fillStyle=un?"#f3edff":"#7b6a9a";fitFont(t.name,15,true,tw);ctx.fillText(t.name,34,y+T.rowH*0.34);
+    ctx.fillStyle=un?"#c4b8e0":"#6b5a8a";fitFont(dsc,11.5,false,tw);ctx.fillText(dsc,34,y+T.rowH*0.62);
     for(var q=0;q<t.max;q++){ctx.fillStyle=q<rk?"#ffd700":"#3a2a4d";rrect(34+q*26,y+T.rowH-20,20,9,3);ctx.fill();}
+    }
     var b=talBtnRect(T,j);
     mBtn(b.x,b.y,b.w,b.h,mx?"MAXED":!un?"LOCKED":"\u25c9 "+fmt(talCost(t)),{fill:mx?"rgba(255,215,0,.15)":ca?"#6d28d9":"rgba(60,40,90,.5)",stroke:mx||ca?"#ffd700":"#4a3a5f",col:mx?"#ffd700":ca?"#ffd700":"#8b7bb8",size:14});
   }
@@ -6028,7 +6405,7 @@ function drawChar(){
   textPlate(165,100,390,330);
   drawHeroPreview(W/2,292,s,2.3);
   var lvl=G?G.hero.level:1;
-  ctx.fillStyle="rgba(10,6,20,.95)";ctx.fillRect(172,106,376,28);ctx.strokeStyle="rgba(139,92,246,.45)";ctx.lineWidth=1;ctx.strokeRect(172.5,106.5,375,27);ctx.fillStyle="#ffd700";ctx.font="bold 14px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.fillText(s.name+"  ·  LV "+lvl,W/2,125);
+  ctx.fillStyle="rgba(10,6,20,.95)";ctx.fillRect(172,106,376,28);ctx.strokeStyle="rgba(139,92,246,.45)";ctx.lineWidth=1;ctx.strokeRect(172.5,106.5,375,27);ctx.fillStyle="#ffd700";ctx.font="bold 14px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.fillText(s.name+"  ·  LV "+lvl+"  ·  "+KLASSES[klassNow()].name,W/2,125);
   for(var k in CHAR_SLOT_POS){var p=CHAR_SLOT_POS[k];drawSlotBox(k,p.x,p.y,CHAR.sel===k);}
   /* stat sheet */
   var rows=heroStatSheet();
@@ -6067,6 +6444,9 @@ function drawCharDetail(){
   drawLootIcon(70,y0+40,it,1.8);
   ctx.textAlign="left";ctx.fillStyle=it.col;ctx.font="bold 17px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(it.tierName+" "+it.name,110,y0+30);
   ctx.fillStyle="#b8a8d8";ctx.font="12px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(SLOT_LABEL[CHAR.sel]+" · score "+it.score,110,y0+48);
+  if(it.dType){ /* BATCH 4 (B2): damage type tag on weapon cards */
+    ctx.fillStyle=dtCol(it.dType);ctx.font="bold 12px Nunito, 'Trebuchet MS', sans-serif";
+    ctx.fillText("\u2726 "+DTYPES[it.dType].label+(it.slot==="weapon"?" DAMAGE":""),110,y0+66);}
   var st=it.stats,ly=y0+70;
   for(var k in st){ctx.fillStyle="#e8dff5";ctx.fillText(statFmt(k,st[k])+"  "+STAT_LABEL[k],110,ly);ly+=16;}
   /* sockets */
@@ -6433,6 +6813,11 @@ function handleTap(p){
   if(STATE==="achievements"){achTap(p);return;} /* BATCH 3 (B7) */
   if(STATE==="lobby"){
     if(LAND){var LB=lobbyBoxes();
+    {var KR=klassRectLand();
+     if(hitBtn(KR.x,KR.y,KR.w,KR.h,p)){var hlp=(p.x-KR.x)<KR.w/2; /* B4 A1: tap a half of the plate */
+       if(hlp&&SAVE.klass!=="ranged"){SAVE.klass="ranged";saveWrite();SFX.buy();return;}
+       if(!hlp&&SAVE.klass!=="melee"){SAVE.klass="melee";saveWrite();SFX.buy();return;}
+       return;}}
     if(hitBtn(LB.orbL.x,LB.orbL.y,LB.orbL.w,LB.orbL.h,p)){lobbySelStep(-1);return;}
     if(hitBtn(LB.orbR.x,LB.orbR.y,LB.orbR.w,LB.orbR.h,p)){lobbySelStep(1);return;}
     if(hitBtn(LB.primary.x,LB.primary.y,LB.primary.w,LB.primary.h,p)){newGame();return;}
@@ -6448,6 +6833,10 @@ function handleTap(p){
   if(hitBtn(108,505,48,46,p)){lobbySelStep(-1);return;}
     if(hitBtn(564,505,48,46,p)){lobbySelStep(1);return;}
     if(hitBtn(W/2-170,560,340,66,p)){newGame();return;}
+    if(hitBtn(W/2+180,706,165,54,p)){var hlp=(p.x-(W/2+180))<82; /* B4 A1: tap a half of the plate (matches new position) */
+      if(hlp&&SAVE.klass!=="ranged"){SAVE.klass="ranged";saveWrite();SFX.buy();}
+      else if(!hlp&&SAVE.klass!=="melee"){SAVE.klass="melee";saveWrite();SFX.buy();}
+      return;}
     if(hitBtn(W/2-170,640,165,54,p)){STATE="shop";return;}
     if(hitBtn(W/2+5,640,165,54,p)){STATE="help";return;}
     if(hitBtn(W/2-170,706,165,54,p)){openChar("lobby");return;}
