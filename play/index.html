@@ -4181,6 +4181,7 @@ function drawHero(){
    Reference: featureless oval mask split black/white with cross grid,
    thin gold-leaf halo ring, honey-brown waves, mirrored feathered wings
    (left black / right white), dark robe with cream under-layer. */
+var ROBEGRAD={}; /* B7A: per-skin cached robe gradient (no per-frame allocation) */
 function renderAngel(s,flap,bob,tt){
   tt=tt||0;
   // soft ground shadow
@@ -4195,32 +4196,104 @@ function renderAngel(s,flap,bob,tt){
   if(s.order)drawOrderWings(s,flap,bob,tt);else drawWing(-1,s.wingD,shade(s.wingD,34),flap,tt,s.wings);
   if(!s.order)drawWing(1,s.wingL,shade(s.wingL,-30),flap,tt,s.wings);
   if(s.ring&&!s.order)drawOphanim(bob,tt,s.halo,s.accent);
-  // ---- ROBE: dark outer drape, cream under-layer at the chest V ----
-  ctx.fillStyle=s.robe;
+  // ---- ROBE (B7A): layered gradient cloth, gold-trimmed hem, belt ----
+  var rb=s.robe,un=s.under||"#e6ddc6",au=s.halo;
+  var fl=flap*0.14+Math.sin(tt*2.1)*0.9; /* hem flare sway driven by flap/bob */
+  var RG=ROBEGRAD[s.id];
+  if(!RG){RG=ctx.createLinearGradient(0,-16,0,20);
+    RG.addColorStop(0,shade(rb,24));RG.addColorStop(.5,rb);RG.addColorStop(1,shade(rb,-24));
+    ROBEGRAD[s.id]=RG;} /* lighter at shoulders, darker at hem, cached per skin */
+  ctx.fillStyle=RG;
   ctx.beginPath();ctx.moveTo(-9,-11+bob);
-  ctx.quadraticCurveTo(-15,2,-13,14);ctx.quadraticCurveTo(0,20,13,14);
-  ctx.quadraticCurveTo(15,2,9,-11+bob);ctx.quadraticCurveTo(0,-15+bob,-9,-11+bob);ctx.closePath();ctx.fill();
-  // chest V under-layer (cream)
-  ctx.fillStyle=s.under||"#e6ddc6";
+  ctx.quadraticCurveTo(-15.5,2-fl,-13.5-fl,14);
+  ctx.quadraticCurveTo(-6,19.4,0,19.6);
+  ctx.quadraticCurveTo(6,19.4,13.5+fl,14);
+  ctx.quadraticCurveTo(15.5,2-fl,9,-11+bob);
+  ctx.quadraticCurveTo(0,-15+bob,-9,-11+bob);ctx.closePath();ctx.fill();
+  ctx.strokeStyle="rgba(8,6,12,.55)";ctx.lineWidth=1;ctx.stroke(); /* thin dark outline: reads on the gold floor */
+  ctx.strokeStyle=au;ctx.lineWidth=1.7; /* gold-trimmed hem */
+  ctx.beginPath();ctx.moveTo(-13.1-fl,13.7);
+  ctx.quadraticCurveTo(-6,19,0,19.2);ctx.quadraticCurveTo(6,19,13.1+fl,13.7);ctx.stroke();
+  /* chest V under-layer (cream) with gold collar trim */
+  ctx.fillStyle=un;
   ctx.beginPath();ctx.moveTo(-5,-10+bob);ctx.lineTo(0,0+bob);ctx.lineTo(5,-10+bob);
   ctx.quadraticCurveTo(0,-13+bob,-5,-10+bob);ctx.closePath();ctx.fill();
-  // diagonal sash fold
-  ctx.strokeStyle=shade(s.robe,-16);ctx.lineWidth=2.4;
-  ctx.beginPath();ctx.moveTo(6,-9+bob);ctx.quadraticCurveTo(-2,2,-9,12);ctx.stroke();
-  ctx.strokeStyle=shade(s.robe,12);ctx.lineWidth=1.2;
-  ctx.beginPath();ctx.moveTo(-6,0+bob);ctx.lineTo(-7,13);ctx.moveTo(4,1+bob);ctx.lineTo(6,13);ctx.stroke();
+  ctx.strokeStyle=au;ctx.lineWidth=1.1;
+  ctx.beginPath();ctx.moveTo(-5,-10+bob);ctx.lineTo(0,bob);ctx.lineTo(5,-10+bob);ctx.stroke();
+  /* curved skirt folds (4) */
+  ctx.strokeStyle=shade(rb,-26);ctx.lineWidth=1.5;ctx.globalAlpha=.9;
+  ctx.beginPath();
+  ctx.moveTo(-6,5+bob*.5);ctx.quadraticCurveTo(-7.5,10,-8.5,15);
+  ctx.moveTo(-1,6);ctx.quadraticCurveTo(-1.6,11,-2,16.5);
+  ctx.moveTo(4.5,5+bob*.5);ctx.quadraticCurveTo(5.5,10,6,15);
+  ctx.moveTo(9,4+bob*.5);ctx.quadraticCurveTo(10,9,10.5,13.5);
+  ctx.stroke();ctx.globalAlpha=1;
+  /* ---- SHOULDERS + ARMS: accent pauldrons, cuffed sleeves, gloved hands ---- */
+  ctx.fillStyle=s.accent;
+  ctx.beginPath();ctx.ellipse(-9.5,-10+bob,5,3.6,-.35,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(9.5,-10+bob,5,3.6,.35,0,7);ctx.fill();
+  ctx.strokeStyle="rgba(8,6,12,.45)";ctx.lineWidth=.9; /* pauldron outline */
+  ctx.beginPath();ctx.ellipse(-9.5,-10+bob,5,3.6,-.35,0,7);ctx.stroke();
+  ctx.beginPath();ctx.ellipse(9.5,-10+bob,5,3.6,.35,0,7);ctx.stroke();
+  ctx.strokeStyle=shade(s.accent,44);ctx.lineWidth=1; /* rim highlight on upper arc */
+  ctx.beginPath();ctx.ellipse(-9.5,-10.4+bob,4.6,3.1,-.35,Math.PI*.95,Math.PI*1.7);ctx.stroke();
+  ctx.beginPath();ctx.ellipse(9.5,-10.4+bob,4.6,3.1,.35,Math.PI*1.3,Math.PI*2.05);ctx.stroke();
+  /* sleeves tapering down the sides */
+  ctx.fillStyle=shade(rb,14);
+  ctx.beginPath();ctx.moveTo(-11,-8+bob);ctx.quadraticCurveTo(-13.6,-2,-12.6,3.6);
+  ctx.lineTo(-9.7,3.3);ctx.quadraticCurveTo(-10.6,-2,-9,-8+bob);ctx.closePath();ctx.fill();
+  ctx.beginPath();ctx.moveTo(11,-8+bob);ctx.quadraticCurveTo(13.6,-2,12.6,3.6);
+  ctx.lineTo(9.7,3.3);ctx.quadraticCurveTo(10.6,-2,9,-8+bob);ctx.closePath();ctx.fill();
+  ctx.strokeStyle="rgba(8,6,12,.4)";ctx.lineWidth=.8;
+  ctx.beginPath();ctx.moveTo(-11,-8+bob);ctx.quadraticCurveTo(-13.6,-2,-12.6,3.6);
+  ctx.lineTo(-9.7,3.3);ctx.quadraticCurveTo(-10.6,-2,-9,-8+bob);ctx.closePath();ctx.stroke();
+  ctx.beginPath();ctx.moveTo(11,-8+bob);ctx.quadraticCurveTo(13.6,-2,12.6,3.6);
+  ctx.lineTo(9.7,3.3);ctx.quadraticCurveTo(10.6,-2,9,-8+bob);ctx.closePath();ctx.stroke();
+  /* gold cuffs */
+  ctx.strokeStyle=au;ctx.lineWidth=1.2;
+  ctx.beginPath();ctx.moveTo(-12.8,1.5);ctx.lineTo(-9.8,1.2);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(12.8,1.5);ctx.lineTo(9.8,1.2);ctx.stroke();
+  /* small gloved hands resting at the sides */
+  ctx.fillStyle=shade(rb,52);
+  ctx.beginPath();ctx.arc(-11.2,5.4,2.1,0,7);ctx.fill();
+  ctx.beginPath();ctx.arc(11.2,5.4,2.1,0,7);ctx.fill();
+  ctx.strokeStyle="rgba(8,6,12,.4)";ctx.lineWidth=.7;
+  ctx.beginPath();ctx.arc(-11.2,5.4,2.1,0,7);ctx.stroke();
+  ctx.beginPath();ctx.arc(11.2,5.4,2.1,0,7);ctx.stroke();
   drawSkinArmor(s,bob,tt);
-  // ---- HAIR behind mask: honey-brown waves framing both sides ----
-  ctx.strokeStyle=s.hair;ctx.lineWidth=3.4;ctx.lineCap="round";
-  for(var hb=0;hb<4;hb++){var hsx=hb<2?-1:1,ho=(hb%2)*2.4;
-    ctx.beginPath();ctx.moveTo(hsx*(6+ho),-25+bob);
-    ctx.bezierCurveTo(hsx*(12+ho),-22+bob,hsx*(9+ho),-15+bob,hsx*(11+ho),-8+bob);ctx.stroke();}
-  ctx.strokeStyle=shade(s.hair,22);ctx.lineWidth=1.4;
-  ctx.beginPath();ctx.moveTo(-7,-24+bob);ctx.bezierCurveTo(-11,-20+bob,-9,-14+bob,-10,-9+bob);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(7,-24+bob);ctx.bezierCurveTo(11,-20+bob,9,-14+bob,10,-9+bob);ctx.stroke();
-  // hair crown over the mask top
+  /* belt band + small gold clasp (B7A: drawn AFTER armor so plate chests
+     don't swallow the waist) */
+  ctx.fillStyle=shade(rb,-34);
+  ctx.beginPath();ctx.moveTo(-10.3,1.2);ctx.lineTo(10.3,1.2);ctx.lineTo(9.7,4.4);ctx.lineTo(-9.7,4.4);ctx.closePath();ctx.fill();
+  ctx.fillStyle=au;ctx.beginPath();ctx.arc(0,2.8,1.5,0,7);ctx.fill();
+  ctx.fillStyle=shade(au,60);ctx.beginPath();ctx.arc(-.45,2.35,.55,0,7);ctx.fill();
+  /* ---- HAIR (B7A): tapered wavy locks, two tones + highlight strands ---- */
+  var LK=[[-6,-11,2.4,2.2],[-7.9,-14.5,2.0,3.4],[-4.3,-8,1.7,1.2]]; /* x-top, tip-y, half-width, outward drift */
+  ctx.lineCap="round";
+  for(var sd=-1;sd<=1;sd+=2){
+    for(var k=0;k<3;k++){
+      var lk2=LK[k],tx=sd*(lk2[0]+(k===1?.4:0)),w=lk2[2],dr=sd*lk2[3],
+          ty=-26.5+bob,y1=lk2[1]+bob;
+      ctx.fillStyle=(k%2?shade(s.hair,16):shade(s.hair,-13));
+      ctx.beginPath();
+      ctx.moveTo(tx+sd*w,ty);
+      ctx.quadraticCurveTo(tx+sd*(w+1.4),(ty+y1)*.52,tx+dr,y1);
+      ctx.quadraticCurveTo(tx-sd*.8,(ty+y1)*.55,tx-sd*w*.6,ty+1.6);
+      ctx.closePath();ctx.fill();
+    }
+  }
+  ctx.strokeStyle=shade(s.hair,34);ctx.lineWidth=1.1;
+  ctx.beginPath();ctx.moveTo(-7,-24+bob);ctx.bezierCurveTo(-10,-19+bob,-8.5,-14+bob,-9.5,-10+bob);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(7,-24+bob);ctx.bezierCurveTo(10,-19+bob,8.5,-14+bob,9.5,-10+bob);ctx.stroke();
+  /* hair crown over the mask top */
   ctx.fillStyle=s.hair;
   ctx.beginPath();ctx.ellipse(0,-25.5+bob,8.6,4.4,0,Math.PI,0);ctx.fill();
+  /* ---- NECK/collar piece joining mask to robe ---- */
+  ctx.fillStyle=shade(un,-45);
+  ctx.beginPath();ctx.moveTo(-3.6,-9+bob);ctx.lineTo(3.6,-9+bob);
+  ctx.quadraticCurveTo(3,-4+bob,0,-3.6+bob);ctx.quadraticCurveTo(-3,-4+bob,-3.6,-9+bob);ctx.closePath();ctx.fill();
+  ctx.strokeStyle=au;ctx.lineWidth=1;
+  ctx.beginPath();ctx.ellipse(0,-4.6+bob,4.4,1.8,0,0,Math.PI);ctx.stroke();
   // ---- MASK: featureless oval, split vertically, cross grid ----
   ctx.save();
   ctx.beginPath();ctx.ellipse(0,-17+bob,8,10,0,0,7);ctx.clip();
@@ -4564,6 +4637,7 @@ function drawGearLooks(tt){
     ctx.fillStyle=tc;ctx.save();ctx.translate(0,2+bob);ctx.rotate(Math.PI/4);ctx.fillRect(-1.8,-1.8,3.6,3.6);ctx.restore();
   }
 }
+var WINGGRAD={}; /* B7A: cached wing inner gradient per colour pair */
 function drawWing(side,base,tip,flap,tt,style){
   // side -1 = left (black), +1 = right (white). Reference silhouette,
   // but SPECTACULAR: aura glow, shimmer sweep, edge light, drifting sparkles.
@@ -4601,8 +4675,12 @@ function drawWing(side,base,tip,flap,tt,style){
   ctx.quadraticCurveTo(2,4,3,-6);ctx.closePath();ctx.clip();
   ctx.fillStyle=shm;ctx.fillRect(0,-50,44,70);
   ctx.restore();
-  // --- soft inner shading where the wing roots at the body
-  ctx.globalAlpha=.45;ctx.fillStyle=shade(base,-14);
+  // --- soft inner gradient where the wing roots at the body (B7A, cached)
+  var WK=base+"|"+tip,WG2=WINGGRAD[WK];
+  if(!WG2){WG2=ctx.createLinearGradient(4,-24-f,38,-24-f);
+    WG2.addColorStop(0,"rgba(0,0,0,.42)");WG2.addColorStop(.45,"rgba(0,0,0,.10)");
+    WG2.addColorStop(1,"rgba(255,255,255,.10)");WINGGRAD[WK]=WG2;}
+  ctx.globalAlpha=.8;ctx.fillStyle=WG2;
   ctx.beginPath();ctx.moveTo(3,-6);
   ctx.bezierCurveTo(6,-22-f,11,-36-f,18,-42-f-sway);
   ctx.bezierCurveTo(13,-30-f,10,-14,9,2);
@@ -4638,6 +4716,10 @@ function drawWing(side,base,tip,flap,tt,style){
   ctx.beginPath();ctx.moveTo(4,-8);
   ctx.bezierCurveTo(7,-25-f,14,-41-f-sway,24,-45-f-sway);
   ctx.bezierCurveTo(30,-46.5-f-sway,35,-41-f,36,-34-f);ctx.stroke();
+  /* B7A: second feather-edge highlight just inside the arch, for depth */
+  ctx.strokeStyle=hexToA(tip,.45);ctx.lineWidth=.9;
+  ctx.beginPath();ctx.moveTo(6,-13-f);
+  ctx.bezierCurveTo(9,-27-f,15,-38-f-sway,24,-41-f-sway);ctx.stroke();
   // --- faint outer-edge contour so the silhouette reads against the sky
   ctx.strokeStyle="rgba(0,0,0,.35)";ctx.lineWidth=.8;
   ctx.beginPath();ctx.moveTo(37,-33-f);
@@ -8233,6 +8315,165 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+/* ---------- B7: constellation skill tree. Nodes and lines radiate from an Ember hub, in the game's own violet and gold frame style. ---------- */
+var TAL_SEL=null,TAL_POS={},TAL_TICK=0,TAL_FLASH=null;
+var TAL_GLYPH={hp:"plus",regen:"plus",revive:"plus",tithe:"plus",phoenix:"plus",armor:"shield",aegist:"shield",dmg:"blade",mstrike:"blade",rate:"chev",dashcd:"chev",msrate:"chev",rsrate:"chev",crit:"star",critdmg:"star",pierce:"arrow",proj:"arrow",rpierc:"arrow",mreach:"arrow",novad:"nova",cd:"bolt",stormn:"bolt",arced:"bolt",gold:"coin",looting:"coin",xp:"gem",headstart:"gem",gemfind:"gem",marc:"arc",fired:"flame",frosted:"flake",shadowed:"moon"};
+function talHash(s){var h=0;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return Math.abs(h);}
+function talInTabParent(t){if(!t.req)return null;var p=talById(t.req[0]);return p&&p.tab===t.tab?p:null;}
+function talTabPos(tab){ /* unit-ellipse positions per node id, cached per tab: each root owns an angular sector and its branches fan outward */
+  if(TAL_POS[tab])return TAL_POS[tab];
+  var nodes=[],i;for(i=0;i<TALENTS.length;i++)if(TALENTS[i].tab===tab)nodes.push(TALENTS[i]);
+  var kids={},roots=[],lv={},tot=0;
+  nodes.forEach(function(n){var p=talInTabParent(n);if(p){(kids[p.id]=kids[p.id]||[]).push(n);}else roots.push(n);});
+  function leaves(n){var k=kids[n.id];if(!k)return 1;var s=0;k.forEach(function(c){s+=leaves(c);});return s;}
+  roots.forEach(function(r){lv[r.id]=leaves(r);tot+=lv[r.id];});
+  var wl=Math.min(125,360/Math.max(1,tot)),used=tot*wl,gap=roots.length>1?(360-used)/roots.length:0;
+  var a=-90-(used+gap*(roots.length-1))/2,pos={};
+  function place(n,a0,a1,d){
+    var h=talHash(n.id),m=(a0+a1)/2+(d>0?(Math.sin(h)*3.5):0),rr=Math.min(.96,.33+d*.215+(d>0?Math.cos(h*1.7)*.02:0)),k=kids[n.id];
+    pos[n.id]={x:Math.cos(m*Math.PI/180)*rr,y:Math.sin(m*Math.PI/180)*rr,d:d};
+    if(!k)return;var tl=0,s=a0;k.forEach(function(c){tl+=leaves(c);});
+    k.forEach(function(c){var w=(a1-a0)*leaves(c)/tl;place(c,s,s+w,d+1);s+=w;});
+  }
+  roots.forEach(function(r){var w=lv[r.id]*wl;place(r,a,a+w,0);a+=w+gap;});
+  TAL_POS[tab]=pos;return pos;
+}
+function talGraphLay(){
+  var T=talLay(),L={},th=TH();
+  if(LAND){var dw=Math.min(430,Math.round(W*0.30));L.gx=16;L.gy=T.top;L.gw=W-32-dw-14;L.gh=H-8-T.top;L.dx=L.gx+L.gw+14;L.dy=L.gy;L.dw=dw;L.dh=L.gh;
+    var bh=Math.max(56,th-4);L.buy={x:L.dx+14,y:L.dy+L.dh-14-bh,w:L.dw-28,h:bh};}
+  else{L.gx=30;L.gy=176;L.gw=W-60;L.dh=172;L.dy=H-104-L.dh;L.gh=L.dy-12-L.gy;L.dx=30;L.dw=W-60;L.buy={x:L.dx+L.dw-14-190,y:L.dy+L.dh-14-50,w:190,h:50};}
+  L.cx=L.gx+L.gw/2;L.cy=L.gy+L.gh/2;L.rx=L.gw/2-26;L.ry=L.gh/2-26;L.nr=clamp(Math.min(L.rx,L.ry)*0.085,12,24);
+  return L;
+}
+function talBtnRect(T,j){return talGraphLay().buy;} /* the BUY button of the selected node (kept under its old name for the tests) */
+function talNodePx(L,id){var p=talTabPos(TAL_TAB)[id];return {x:L.cx+p.x*L.rx,y:L.cy+p.y*L.ry};}
+function talSelNode(){var n=TAL_SEL?talById(TAL_SEL):null;if(!n||n.tab!==TAL_TAB){n=talRows()[0]||null;TAL_SEL=n?n.id:null;}return n;}
+function talGlyph(fx,x,y,r,col){
+  var g=TAL_GLYPH[fx]||"dot",u=r*0.52,i,a;
+  ctx.save();ctx.translate(x,y);ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=Math.max(1.6,r*0.12);ctx.lineCap="round";ctx.lineJoin="round";ctx.beginPath();
+  if(g==="plus"){ctx.moveTo(-u,0);ctx.lineTo(u,0);ctx.moveTo(0,-u);ctx.lineTo(0,u);ctx.stroke();}
+  else if(g==="shield"){ctx.moveTo(-u,-u*.8);ctx.lineTo(u,-u*.8);ctx.lineTo(u,u*.1);ctx.quadraticCurveTo(u*.9,u*.9,0,u*1.15);ctx.quadraticCurveTo(-u*.9,u*.9,-u,u*.1);ctx.closePath();ctx.stroke();}
+  else if(g==="blade"){ctx.moveTo(0,-u*1.2);ctx.lineTo(0,u*.7);ctx.moveTo(-u*.6,u*.35);ctx.lineTo(u*.6,u*.35);ctx.moveTo(0,u*.7);ctx.lineTo(0,u*1.15);ctx.stroke();}
+  else if(g==="chev"){ctx.moveTo(-u*.8,-u*.2);ctx.lineTo(0,-u*.9);ctx.lineTo(u*.8,-u*.2);ctx.moveTo(-u*.8,u*.6);ctx.lineTo(0,-u*.1);ctx.lineTo(u*.8,u*.6);ctx.stroke();}
+  else if(g==="star"){for(i=0;i<8;i++){a=i*Math.PI/4;var l=i%2?u*.6:u*1.1;ctx.moveTo(0,0);ctx.lineTo(Math.cos(a)*l,Math.sin(a)*l);}ctx.stroke();}
+  else if(g==="arrow"){ctx.moveTo(-u,0);ctx.lineTo(u,0);ctx.moveTo(u*.2,-u*.7);ctx.lineTo(u,0);ctx.lineTo(u*.2,u*.7);ctx.stroke();}
+  else if(g==="nova"){ctx.arc(0,0,u*.85,0,7);ctx.stroke();ctx.beginPath();ctx.arc(0,0,u*.25,0,7);ctx.fill();}
+  else if(g==="bolt"){ctx.moveTo(u*.3,-u*1.1);ctx.lineTo(-u*.5,u*.1);ctx.lineTo(u*.1,u*.1);ctx.lineTo(-u*.3,u*1.1);ctx.stroke();}
+  else if(g==="coin"){ctx.arc(0,0,u*.9,0,7);ctx.stroke();ctx.beginPath();ctx.moveTo(0,-u*.45);ctx.lineTo(0,u*.45);ctx.stroke();}
+  else if(g==="gem"){ctx.moveTo(0,-u);ctx.lineTo(u*.8,0);ctx.lineTo(0,u);ctx.lineTo(-u*.8,0);ctx.closePath();ctx.stroke();}
+  else if(g==="arc"){ctx.arc(0,u*.3,u*.95,Math.PI*1.1,Math.PI*1.9);ctx.stroke();}
+  else if(g==="flame"){ctx.moveTo(0,-u*1.1);ctx.quadraticCurveTo(u,-u*.1,0,u);ctx.quadraticCurveTo(-u,-u*.1,0,-u*1.1);ctx.closePath();ctx.stroke();}
+  else if(g==="flake"){for(i=0;i<3;i++){a=i*Math.PI/3;ctx.moveTo(Math.cos(a)*u,Math.sin(a)*u);ctx.lineTo(-Math.cos(a)*u,-Math.sin(a)*u);}ctx.stroke();}
+  else if(g==="moon"){ctx.arc(0,0,u*.9,.6,5.7);ctx.stroke();}
+  else{ctx.arc(0,0,u*.4,0,7);ctx.fill();}
+  ctx.restore();
+}
+function talNodeState(t){var rk=talRank(t.id),un=talUnlocked(t),mx=rk>=t.max;return {rk:rk,un:un,mx:mx,ca:!mx&&un&&SAVE.gold>=talCost(t)};}
+function talDrawNodes(L){
+  var rows=talRows(),pos=talTabPos(TAL_TAB),sel=talSelNode(),pul=.5+.5*Math.sin(TAL_TICK*3),i,t,s,p,q,par,hp,hs;
+  ctx.save();rrect(L.gx,L.gy,L.gw,L.gh,14);ctx.clip();
+  /* faint star field + guide rings */
+  for(i=0;i<46;i++){var sx=L.gx+hash1(i*3.1+TAL_TAB*17)*L.gw,sy=L.gy+hash1(i*5.7+TAL_TAB*11+1)*L.gh;
+    ctx.globalAlpha=.12+.3*(.5+.5*Math.sin(TAL_TICK*1.4+i*1.9));ctx.fillStyle=i%5?"#cbbcf0":"#ffe9a0";ctx.fillRect(sx,sy,1.6,1.6);}
+  ctx.globalAlpha=1;ctx.strokeStyle="rgba(139,92,246,.14)";ctx.lineWidth=1;if(ctx.setLineDash)ctx.setLineDash([3,7]);
+  [.36,.55,.74,.93].forEach(function(rr){ctx.beginPath();ctx.ellipse(L.cx,L.cy,L.rx*rr,L.ry*rr,0,0,7);ctx.stroke();});
+  if(ctx.setLineDash)ctx.setLineDash([]);
+  /* lines: hub to each root, parent to child */
+  for(i=0;i<rows.length;i++){t=rows[i];s=talNodeState(t);p=talNodePx(L,t.id);par=talInTabParent(t);q=par?talNodePx(L,par.id):{x:L.cx,y:L.cy};
+    if(s.rk>0){ctx.strokeStyle="rgba(255,215,0,.22)";ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.strokeStyle="rgba(255,226,120,.9)";ctx.lineWidth=2.4;if(ctx.setLineDash)ctx.setLineDash([]);}
+    else if(s.un){ctx.strokeStyle="rgba(167,139,250,.62)";ctx.lineWidth=1.8;if(ctx.setLineDash)ctx.setLineDash([]);}
+    else{ctx.strokeStyle="rgba(90,70,130,.5)";ctx.lineWidth=1.2;if(ctx.setLineDash)ctx.setLineDash([4,5]);}
+    ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(p.x,p.y);ctx.stroke();if(ctx.setLineDash)ctx.setLineDash([]);}
+  /* hub: a small halo over a violet glow */
+  glow(L.cx,L.cy,L.nr*3.4,"#c4b0ff",.3);
+  ctx.fillStyle="#0b0618";ctx.beginPath();ctx.arc(L.cx,L.cy,L.nr*1.05,0,7);ctx.fill();
+  ctx.strokeStyle="#c9a227";ctx.lineWidth=2;ctx.beginPath();ctx.arc(L.cx,L.cy,L.nr*1.05,0,7);ctx.stroke();
+  ctx.strokeStyle="#ffe9a0";ctx.lineWidth=1.6;ctx.beginPath();ctx.ellipse(L.cx,L.cy-L.nr*.18,L.nr*.62,L.nr*.22,0,0,7);ctx.stroke();
+  ctx.fillStyle="#e8dff5";ctx.beginPath();ctx.arc(L.cx,L.cy+L.nr*.12,L.nr*.2,0,7);ctx.fill();
+  /* nodes */
+  for(i=0;i<rows.length;i++){t=rows[i];s=talNodeState(t);p=talNodePx(L,t.id);
+    var big=t.max<=3&&t.cost>=1200,r=L.nr*(big?1.3:1),on=t.id===sel.id;
+    if(s.mx)glow(p.x,p.y,r*3,"#ffd700",.5);else if(s.ca)glow(p.x,p.y,r*2.6,"#a78bfa",.28+.3*pul);
+    if(big){ctx.save();ctx.translate(p.x,p.y);ctx.rotate(Math.PI/4);ctx.strokeStyle=s.rk>0?"#ffd700":(s.un?"#8b5cf6":"#4a3a6a");ctx.lineWidth=2;ctx.strokeRect(-r*1.12,-r*1.12,r*2.24,r*2.24);ctx.restore();}
+    ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);
+    var gr=ctx.createRadialGradient(p.x,p.y-r*.4,r*.1,p.x,p.y,r);
+    if(s.mx){gr.addColorStop(0,"#5a4208");gr.addColorStop(1,"#2a1d04");}else if(s.rk>0){gr.addColorStop(0,"#3a2070");gr.addColorStop(1,"#170c33");}else if(s.un){gr.addColorStop(0,"#2c1858");gr.addColorStop(1,"#120926");}else{gr.addColorStop(0,"#171024");gr.addColorStop(1,"#0a0612");}
+    ctx.fillStyle=gr;ctx.fill();
+    ctx.lineWidth=big?3.2:2.4;ctx.strokeStyle=s.un?(s.ca?"#b79cff":"#6d5aa6"):"rgba(90,70,130,.8)";ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ctx.stroke();
+    if(s.rk>0){ctx.strokeStyle="#ffd700";ctx.lineWidth=big?4:3.4;ctx.beginPath();ctx.arc(p.x,p.y,r,-Math.PI/2,-Math.PI/2+Math.PI*2*Math.min(1,s.rk/t.max)-(s.mx?0:.001));ctx.stroke();}
+    talGlyph(t.fx,p.x,p.y,r,s.mx?"#ffe9a0":(s.rk>0?"#f3e6b0":(s.un?"#d8ccf5":"#6b5a8a")));
+    ctx.font=LAND?UF(10,true):"bold 11px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.textBaseline="alphabetic";
+    var lyy=p.y+r+(LAND?Math.round(15/Math.max(.3,scale)):14),ltx=s.rk+"/"+t.max;ctx.lineJoin="round";ctx.strokeStyle="rgba(8,4,18,.95)";ctx.lineWidth=4;ctx.strokeText(ltx,p.x,lyy);ctx.fillStyle=s.rk>0?"#ffd700":(s.un?"#d0c4ee":"#8472ac");ctx.fillText(ltx,p.x,lyy);
+    if(on){ctx.strokeStyle="rgba(255,245,200,"+(.6+.35*pul)+")";ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y,r*1.45+pul*2,0,7);ctx.stroke();}
+    if(TAL_FLASH&&TAL_FLASH.id===t.id){var fk=TAL_FLASH.t/.5;if(fk<1){ctx.strokeStyle="rgba(255,226,120,"+(1-fk)+")";ctx.lineWidth=3;ctx.beginPath();ctx.arc(p.x,p.y,r*(1.2+fk*1.8),0,7);ctx.stroke();}else TAL_FLASH=null;}
+  }
+  ctx.restore();
+}
+function talDrawDetail(L){
+  var n=talSelNode();if(!n)return;var s=talNodeState(n),px=L.dx+18,mw=L.dw-36;
+  panel(L.dx,L.dy,L.dw,L.dh);
+  ctx.textAlign="left";ctx.textBaseline="alphabetic";ctx.fillStyle=s.un?"#f3edff":"#8b7bb8";
+  var big=LAND?UF(17,true):"bold 20px Cinzel, Georgia, serif";ctx.font=big;
+  var nm=ellipsisFit(n.name,mw);ctx.fillText(nm,px,L.dy+(LAND?46:36));
+  ctx.fillStyle=s.mx?"#ffd700":"#b8a8d8";ctx.font=LAND?UF(11,true):"bold 12px Nunito, 'Trebuchet MS', sans-serif";
+  ctx.fillText(s.mx?"MAXED":"Rank "+s.rk+" / "+n.max,px,L.dy+(LAND?46:36)+(LAND?Math.round(22/Math.max(.3,scale)):20));
+  ctx.fillStyle=s.un?"#d6c9f0":"#8b7bb8";
+  var dsc=s.un?n.desc:"Locked: needs "+talById(n.req[0]).name+" rank "+n.req[1];
+  wrapFit(dsc,px,L.dy+(LAND?46:36)+(LAND?Math.round(54/Math.max(.3,scale)):46),mw,L.buy.y-(LAND?18:12)-(LAND?20:0),LAND?17:14.5);
+  for(var q=0;q<n.max&&q<10;q++){ctx.fillStyle=q<s.rk?"#ffd700":"#3a2a4d";rrect(px+q*24,L.dy+L.dh-(LAND?58:34),18,8,3);ctx.fill();}
+  if(n.max>10){ctx.fillStyle="#b8a8d8";ctx.font=LAND?UF(10,false):"11px Nunito, sans-serif";ctx.fillText("+"+(n.max-10),px+10*24,L.dy+L.dh-(LAND?50:26));}
+  var ca=s.ca;
+  mBtn(L.buy.x,L.buy.y,L.buy.w,L.buy.h,s.mx?"MAXED":!s.un?"LOCKED":"\u25c9 "+fmt(talCost(n)),{fill:s.mx?"rgba(255,215,0,.15)":ca?"#6d28d9":"rgba(60,40,90,.5)",stroke:s.mx||ca?"#ffd700":"#4a3a5f",col:s.mx||ca?"#ffd700":"#8b7bb8",size:14});
+}
+function drawTalentsGraph(){
+  var L=talGraphLay(),T=talLay(),i;TAL_TICK+=1/60;if(TAL_FLASH)TAL_FLASH.t+=1/60;
+  drawBackground();
+  if(LAND){
+    screenTitle("SKILL TREE","Tap a star to inspect it. Tap it again, or press the button, to buy a rank.");drawBack("\u2190 BACK");hdrCur();
+    for(i=0;i<TAL_TABS.length;i++){var on=i===TAL_TAB,lab=TAL_TABS[i];
+      mBtn(16+i*(T.tw+12),T.tabY,T.tw,T.tabH,lab,{fill:on?"#6d28d9":"rgba(10,6,20,.9)",stroke:on?"#ffd700":"rgba(139,92,246,.6)",on:on,col:on?"#fff":"#b8a8d8",size:lab.length>7?11:14});}
+  }else{
+    ctx.textAlign="center";ctx.fillStyle="#e8dff5";ctx.font="bold 34px Cinzel, Georgia, serif";ctx.fillText("SKILL TREE",W/2,70);
+    ctx.fillStyle="#ffd700";ctx.font="bold 18px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("\u25c9 "+fmt(SAVE.gold)+" gold",W/2,100);
+    var tN=TAL_TABS.length,tw2=Math.floor((W-60)/tN);
+    for(i=0;i<tN;i++){var tx=30+i*(tw2+6),on2=i===TAL_TAB,tym=my(116),th_=MBTN_H(44);
+      ctx.fillStyle=on2?"#6d28d9":"rgba(139,92,246,.2)";ctx.fillRect(tx,tym,tw2,th_);ctx.strokeStyle=on2?"#ffd700":"#8b5cf6";ctx.lineWidth=2;ctx.strokeRect(tx,tym,tw2,th_);
+      ctx.fillStyle="#fff";ctx.font="bold "+Math.min(16,Math.floor(tw2/9))+"px Nunito, 'Trebuchet MS', sans-serif";ctx.textBaseline="middle";
+      var tl2=TAL_TABS[i];while(ctx.measureText(tl2).width>tw2-8&&tl2.length>3)tl2=tl2.slice(0,-2);
+      ctx.fillText(tl2,tx+tw2/2,tym+th_/2);ctx.textBaseline="alphabetic";}
+    bigBtn(W/2-140,my(H-84),280,MBTN_H(56),"BACK");
+  }
+  panel(L.gx,L.gy,L.gw,L.gh);
+  talDrawNodes(L);
+  talDrawDetail(L);
+}
+function drawTalents(){drawTalentsGraph();}
+function drawTalentsLand(){drawTalentsGraph();}
+function talTapGraph(p){
+  var L=talGraphLay(),T=talLay(),i;
+  if(LAND){
+    if(backHit(p)){STATE="lobby";return;}
+    for(i=0;i<TAL_TABS.length;i++)if(hitBtn(16+i*(T.tw+12),T.tabY,T.tw,T.tabH,p)){TAL_TAB=i;TAL_SEL=null;return;}
+  }else{
+    if(hitBtn(W/2-140,my(H-84),280,MBTN_H(56),p)){STATE="lobby";return;}
+    var tN2=TAL_TABS.length,tw3=Math.floor((W-60)/tN2);
+    for(i=0;i<tN2;i++)if(hitBtn(30+i*(tw3+6),MY(116),tw3,MBTN_H(44),p)){TAL_TAB=i;TAL_SEL=null;return;}
+  }
+  var sel=talSelNode();
+  if(sel&&hitBtn(L.buy.x-6,L.buy.y-4,L.buy.w+12,L.buy.h+8,p)){if(talBuy(sel))TAL_FLASH={id:sel.id,t:0};return;}
+  var rows=talRows(),best=null,bd=1e9;
+  for(i=0;i<rows.length;i++){var q=talNodePx(L,rows[i].id),d=Math.sqrt((q.x-p.x)*(q.x-p.x)+(q.y-p.y)*(q.y-p.y));if(d<bd){bd=d;best=rows[i];}}
+  if(best&&bd<=L.nr*1.5+10){
+    if(TAL_SEL===best.id){if(talBuy(best))TAL_FLASH={id:best.id,t:0};}
+    else{TAL_SEL=best.id;SFX.pickup();}
+  }
+}
+function handleTalentTap(p){talTapGraph(p);}
+function talTapLand(p){talTapGraph(p);}
+var TAL_TOAST=0;
+
 </script>
 <script src="install-prompt.js"></script>
 <script>if('serviceWorker' in navigator&&location.protocol!=='file:'){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){});});var had=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',function(){if(had&&!window.__rl){window.__rl=1;location.reload();}});}</script>
