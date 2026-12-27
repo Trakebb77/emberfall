@@ -364,7 +364,7 @@ var RARS=[{n:"COMMON",c:"#8a8fa3"},{n:"RARE",c:"#4aa3ff"},{n:"EPIC",c:"#a76bff"}
 /* Shop order: rarity from lowest to highest, then price within each rarity. */
 SKINS.sort(function(a,b){var ga=a.goldOnly?1:0,gb=b.goldOnly?1:0;if(ga!==gb)return ga-gb;if(ga)return a.cost-b.cost;return (a.gem||0)-(b.gem||0)||a.cost-b.cost;}); /* V28: free first, then by the gem price on the card, gold-only skins last by gold price */
 var INV_MAX=32,GEM_STACK_MAX=99; /* bag slots; identical gems stack up to 99 per slot */
-var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"],shards:0,perm:{},startedPrep:false,klass:"ranged",ach:{},achReady:{},levelBest:0,depthBest:0,goldEarned:0,fusedMade:0,uniqSeen:0,uniqNames:{},mq:{step:0,have:0,done:false},sq:[],qGold:0,sqA:null}; /* accept29 fix: quest keys must exist in the default save BEFORE saveLoad's copy loop or persisted quest state is dropped */
+var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"],shards:0,perm:{},startedPrep:false,klass:"ranged",ach:{},achReady:{},levelBest:0,depthBest:0,goldEarned:0,fusedMade:0,uniqSeen:0,uniqNames:{},mq:{step:0,have:0,done:false},sq:[],qGold:0,sqA:null,echoesUnlocked:false,echoRank:1,emberScript:0,echoWeek:0,echoWeekN:0}; /* accept29 fix: quest keys must exist in the default save BEFORE saveLoad's copy loop or persisted quest state is dropped */
 function saveLoad(){
   try{var s=localStorage.getItem(SAVE_KEY);if(s){var p=JSON.parse(s);if(p&&typeof p==="object"){for(var k in SAVE){if(p[k]!==undefined)SAVE[k]=p[k];}}}}
   catch(e){}
@@ -388,6 +388,14 @@ function saveLoad(){
     if(SAVE.sq.indexOf(SAVE.sqA.id)>=0||!sqById(SAVE.sqA.id))SAVE.sqA=null;
   }else SAVE.sqA=null;
   if(typeof SAVE.qGold!=="number")SAVE.qGold=0;
+  /* BATCH E: echoes fields must exist on old saves */
+  if(typeof SAVE.echoesUnlocked!=="boolean")SAVE.echoesUnlocked=false;
+if(typeof SAVE.emberScript!=="number")SAVE.emberScript=0; /* BATCH E econ: Script balance */
+if(typeof SAVE.echoWeek!=="number")SAVE.echoWeek=0; /* BATCH E econ: Monday-00:00-local week anchor */
+if(typeof SAVE.echoWeekN!=="number")SAVE.echoWeekN=0; /* BATCH E econ: Script earned this week (cap 80) */
+  if(typeof SAVE.echoRank!=="number"||SAVE.echoRank<1)SAVE.echoRank=1;
+  if(SAVE.echoRank>10)SAVE.echoRank=10;
+  if(typeof SAVE.emberScript!=="number"||SAVE.emberScript<0)SAVE.emberScript=0;
   achCheckAll(); /* sweep the save: anything already earned gets its reward once */
 }
 function saveWrite(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(SAVE));}catch(e){}}
@@ -477,6 +485,248 @@ function xpScrollGive(sz){ /* small/medium XP scrolls inside the tuned curve */
   var amt=Math.round(xpNeed(G.hero.level)*(sz>=2?0.22:0.12));
   G.hero.xp+=amt;addXP(0);floatText(G.hero.x,G.hero.y-84,"+"+amt+" XP","#a78bfa");
 }
+
+/* ============================================================
+   BATCH E (2) — ECHOES CORE: repeatable endgame loop unlocked
+   after the ENDLINE falls. Rank 1-10, Script currency fields
+   (spending tab ships later). Vector UI, quest-log panel style.
+   XP/gold per kill are UNCHANGED vs the source gate (non-negotiable).
+   ============================================================ */
+var ECHO_MAX_ENEMIES = 15; /* hard cap: spawner refuses above this (frame-budget guarantee) */
+var ECHOES = {open:false,tab:"main",sel:{}}; /* BATCH E econ: tab = main|spend, sel = chosen modifiers */
+function echoRank(){return SAVE.echoRank||1;}
+function echoUnlocked(){return !!SAVE.echoesUnlocked;}
+function echoDensity(rank){
+  /* +30% pack size at rank 1, +5% per rank above 1, per the brief table */
+  return 1.30 + 0.05*((rank||1)-1);
+}
+function echoClearedGates(){
+  /* gates the player has actually cleared: chron is the deepest gate reached;
+     gate n counts as cleared once chron >= n (it only advances by sealing). */
+  var out=[],m=Math.min(12,SAVE.chron||0);
+  for(var i=1;i<=m;i++)out.push(i);
+  return out;
+}
+function echoStart(){
+  if(!echoUnlocked()||G.echoActive)return;
+  var pool=echoClearedGates();
+  if(!pool.length)return;
+  var gate=pool[Math.floor(Math.random()*pool.length)];
+  G.echoActive=true;G.echoGate=gate;G.echoKills=0;G.echoNeed=60+gate*12; /* same quota as the base gate */
+  G.echoMods=echoModsChosen(); /* BATCH E econ: the launch modifiers chosen before START */
+  G.echoRankRun=echoRank();
+  G.enemies.length=0;G.eBullets.length=0;G.ships.length=0;
+  G.act=gate; /* enemies scale/drops use the SOURCE gate values: no multipliers anywhere */
+  G.killTarget=1e9; /* normal boss/portal flow disabled during an echo */
+  G.bossSpawned=true;G.bossDefeated=false; /* spawner runs, spawnBoss never fires */
+  G.banner="ECHO RANK "+G.echoRankRun+" - GATE "+gate+" RE-READ";G.bannerT=3;
+  SFX.questAccept();
+  ECHOES.open=false;
+  saveWrite();
+}
+function echoEnd(cleared){
+  if(!G.echoActive)return;
+  G.echoActive=false;
+  var wasRank=G.echoRankRun||echoRank();
+  G.killTarget=G.kills+60+(G.act||1)*12; /* restore normal quota shape */
+  G.bossSpawned=false;G.bossDefeated=false;
+  if(cleared){
+    var r=echoRank();
+    echoChestRolls(r); /* BATCH E econ: Echo Chest at clear - existing rarity/pity rules, never uniques */
+    echoScriptAward(r); /* BATCH E econ: weekly-capped Ember Script */
+    if(r<10){
+      SAVE.echoRank=r+1;saveWrite();
+      questToast("Echo cleared - RANK "+(r+1)+" unlocked","#ffd700");
+    }else{
+      questToast("Echo cleared - rank 10 held","#ffd700");
+    }
+  }else{
+    questToast("The page closed. No rank gained.","#ff9aa8");
+  }
+}
+function echoSpawnBudget(){
+  /* live enemies + inbound ships must never exceed the hard cap */
+  var live=G.enemies.length+(G.ships?G.ships.length:0);
+  return ECHO_MAX_ENEMIES-live;
+}
+function echoTrySpawn(){
+  if(!G.echoActive)return false;
+  var room=echoSpawnBudget();
+  if(room<=0)return false; /* cap: spawner refuses */
+  var dens=echoDensity(G.echoRankRun||1);
+  var made=0, want=Math.min(room, Math.round(dens)); /* dens is 1.3-1.75 -> 1-2 per tick */
+  for(var i=0;i<want&&echoSpawnBudget()>0;i++){spawnEnemy();made++;}
+  return made>0;
+}
+function echoKillTick(){
+  /* called on every enemy death; inside an echo the kill counts toward the echo quota */
+  if(!G.echoActive)return;
+  G.echoKills++;
+  if(G.echoKills>=G.echoNeed)echoEnd(true);
+}
+/* ============================================================
+   BATCH E (3) - ECHOES ECONOMY: Ember Script (weekly cap 80,
+   Monday 00:00 local reset), echo chest (existing rarity/pity
+   rules, NEVER uniques), Script spend tab (3 items), launch
+   modifiers, ECHO badge, toasts. No XP/gold multipliers anywhere.
+   ============================================================ */
+var ECHO_SCRIPT_CAP = 80;
+var ECHO_SCRIPT_PER_RANK = [0,3,4,5,6,8,10,12,14,16,20]; /* brief 1.4 table */
+var ECHO_CHEST_ROLLS = [0,2,2,3,3,3,4,4,4,5,5];          /* brief 1.4 table */
+var ECHO_NO_UNIQUE = false; /* gate: echo chests never roll the unique branch */
+function echoWeekAnchor(t){
+  /* epoch ms of the Monday 00:00 LOCAL that starts the week containing t */
+  var d=new Date(t||Date.now()),day=(d.getDay()+6)%7; /* 0 = Monday */
+  return new Date(d.getFullYear(),d.getMonth(),d.getDate()-day,0,0,0,0).getTime();
+}
+function echoWeekCheck(){
+  /* a new week (Mon 00:00 local) resets earned-this-week; the anchor is persisted */
+  var a=echoWeekAnchor(Date.now());
+  if(SAVE.echoWeek!==a){SAVE.echoWeek=a;SAVE.echoWeekN=0;saveWrite();}
+}
+function echoScriptAward(rank){
+  echoWeekCheck();
+  var amt=ECHO_SCRIPT_PER_RANK[rank]||3;
+  var room=ECHO_SCRIPT_CAP-(SAVE.echoWeekN||0);
+  if(room<=0){questToast("Script capped this week","#ff9aa8");return 0;} /* echoes stay runnable; the cap gates only Script */
+  var got=Math.min(amt,room);
+  SAVE.echoWeekN=(SAVE.echoWeekN||0)+got;
+  SAVE.emberScript=(SAVE.emberScript||0)+got;
+  saveWrite();
+  questToast("Echo cleared +"+got+" Script","#ffd700"); /* standard 2.5s toast */
+  if(SAVE.echoWeekN>=ECHO_SCRIPT_CAP)questToast("Script capped this week","#ff9aa8");
+  return got;
+}
+function echoChestRolls(rank){
+  /* Echo Chest at clear: EXISTING rarity/pity rules via dropLoot (shared PITY_N);
+     uniques NEVER drop from echoes - bosses stay target-farm only. */
+  var n=ECHO_CHEST_ROLLS[rank]||2;
+  ECHO_NO_UNIQUE=true;
+  try{
+    var hx=(G&&G.hero&&isFinite(G.hero.x))?G.hero.x:AW/2;
+    var hy=(G&&G.hero&&isFinite(G.hero.y))?G.hero.y:AH/2;
+    for(var i=0;i<n;i++)dropLoot(hx+rand(-46,46),hy+rand(-46,46),0);
+  }finally{ECHO_NO_UNIQUE=false;}
+}
+function echoModsList(){
+  /* the 3 launch modifiers (brief 1.3) - selectable before START, rank-gated */
+  return [
+    {id:"ink",   name:"Lingering Ink", desc:"Foes leave slowing ink on death", minRank:1},
+    {id:"thick", name:"Thick Pages",   desc:"+1 elite per pack",                minRank:1},
+    {id:"sealed",name:"Sealed Ink",    desc:"Potions restore 50% less",         minRank:3}
+  ];
+}
+function echoModsChosen(){
+  var out={},n=0,id;
+  for(id in ECHOES.sel)if(ECHOES.sel[id])out[id]=true;
+  for(id in out){n++;if(n>2)delete out[id];} /* max 2 mods per run */
+  if(echoRank()<3)delete out.sealed; /* rank gate enforced even if stale */
+  return out;
+}
+function heroGlowCol(){return SAVE.echoTint?"#ffe98a":"#ffd24a";} /* Echo Gold cosmetic tint: pure colour swap */
+function echoBuy(idx){
+  echoWeekCheck();
+  var items=[
+    {n:"Talent reroll token",cost:15,buy:function(){SAVE.talRerolls=(SAVE.talRerolls||0)+1;}}, /* same token as M9/frost quest reward */
+    {n:"Affix reroll",       cost:20,buy:function(){SAVE.freeRerolls=(SAVE.freeRerolls||0)+1;}}, /* bypasses the reroll cost once */
+    {n:"Tint: Echo Gold",    cost:60,buy:function(){SAVE.echoTint=true;}} /* permanent cosmetic */
+  ];
+  var it=items[idx];if(!it)return false;
+  if(idx===2&&SAVE.echoTint){questToast("Echo Gold already unlocked","#ff9aa8");return false;}
+  if((SAVE.emberScript||0)<it.cost){questToast("Need "+it.cost+" Script","#ff9aa8");return false;}
+  SAVE.emberScript-=it.cost;it.buy();saveWrite();
+  questToast(it.n+" purchased","#ffd700");
+  SFX.buy();
+  return true;
+}
+
+function drawEchoPanel(){
+  if(!ECHOES.open)return;
+  echoWeekCheck();
+  drawBackground(); /* celestial backdrop, same as quest log */
+  var th=TH(),top=th+14,x=30,w=W-60,y=top,hh=H-top-24;
+  panel(x,y,w,hh,18);
+  ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font="bold 20px Cinzel, Georgia, serif";
+  ctx.fillText("ECHOES",W/2,y+34);
+  var r=echoRank();
+  mBtn(x+w/2-196,y+44,180,30,"RUN",{fill:ECHOES.tab==="main"?"#6d28d9":"#3a2a63",stroke:"#a78bfa",col:"#e8dff5",size:11});
+  mBtn(x+w/2+16,y+44,180,30,"SPEND",{fill:ECHOES.tab==="spend"?"#6d28d9":"#3a2a63",stroke:"#ffd700",col:"#e8dff5",size:11});
+  ctx.textAlign="left";ctx.fillStyle="#e8dff5";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";
+  ctx.fillText("Rank "+r+" of 10",x+24,y+96);
+  ctx.fillStyle="#ffd9a8";
+  var capped=(SAVE.echoWeekN||0)>=ECHO_SCRIPT_CAP;
+  if(capped)ctx.fillText("Script capped this week  ("+(SAVE.emberScript||0)+" held)",x+24,y+118);
+  else ctx.fillText("Script: "+(SAVE.echoWeekN||0)+" / "+ECHO_SCRIPT_CAP+" this week  ("+(SAVE.emberScript||0)+" held)",x+24,y+118);
+  if(ECHOES.tab==="main"){
+    ctx.fillStyle="#c9b8e8";ctx.font="12px Nunito, 'Trebuchet MS', sans-serif";
+    var l1="The Cartographer re-reads a page you have already sealed.";
+    fitFont(l1,12,false,w-48);ctx.fillText(l1,x+24,y+142);
+    var l2="Foes return denser. XP and gold are the page's own - no more, no less.";
+    fitFont(l2,12,false,w-48);ctx.fillText(l2,x+24,y+160);
+    ctx.fillStyle="#8b7bb8";ctx.font="bold 11px Nunito, 'Trebuchet MS', sans-serif";
+    ctx.fillText("Modifiers (tap to choose, max 2):",x+24,y+186);
+    var mods=echoModsList();
+    for(var mi=0;mi<mods.length;mi++){
+      var m=mods[mi],sel=!!ECHOES.sel[m.id],locked=r<m.minRank,mw=150,mx=x+24+mi*(mw+12),my=y+194;
+      rrect(mx,my,mw,34,8);
+      ctx.fillStyle=sel?"rgba(109,40,217,.85)":(locked?"rgba(40,30,60,.6)":"rgba(30,20,55,.85)");ctx.fill();
+      ctx.strokeStyle=sel?"#ffd700":(locked?"#4a3a5f":"#a78bfa");ctx.lineWidth=1;rrect(mx,my,mw,34,8);ctx.stroke();
+      ctx.fillStyle=sel?"#ffe9a8":(locked?"#6a5a88":"#d9cdf0");ctx.font="bold 12px Nunito, 'Trebuchet MS', sans-serif";
+      var mt=m.name+(locked?" (rank "+m.minRank+")":"");
+      fitFont(mt,12,false,mw-12);ctx.fillText(mt,mx+8,my+22);
+    }
+    mBtn(x+w-250,y+hh-58,110,38,"START",{fill:"#6d28d9",stroke:"#ffd700",col:"#e8dff5",size:12});
+  }else{
+    ctx.fillStyle="#8b7bb8";ctx.font="11px Nunito, 'Trebuchet MS', sans-serif";
+    ctx.fillText("EMBER SCRIPT buys time, not power.",x+24,y+142);
+    var rows=[
+      ["Talent reroll token","Same token as quest rewards","15 Script"],
+      ["Affix reroll","One stat reroll, cost bypassed once","20 Script"],
+      ["Tint: Echo Gold","Weapon glow colour, permanent","60 Script"]
+    ];
+    var costs=[15,20,60];
+    for(var si=0;si<3;si++){
+      var ry=y+150+si*42;
+      rrect(x+24,ry,w-48,38,8);ctx.fillStyle="rgba(30,20,55,.85)";ctx.fill();
+      ctx.strokeStyle="#a78bfa";ctx.lineWidth=1;rrect(x+24,ry,w-48,38,8);ctx.stroke();
+      ctx.textAlign="left";ctx.fillStyle="#e8dff5";ctx.font="bold 13px Nunito, 'Trebuchet MS', sans-serif";
+      ctx.fillText(rows[si][0],x+36,ry+17);
+      ctx.fillStyle="#b8a8d8";ctx.font="11px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText(rows[si][1],x+36,ry+32);
+      ctx.textAlign="right";ctx.fillStyle="#ffd700";ctx.font="bold 12px Nunito, 'Trebuchet MS', sans-serif";
+      ctx.fillText((si===2&&SAVE.echoTint)?"OWNED":rows[si][2],x+w-152,ry+24);
+      var canBuy=(SAVE.emberScript||0)>=costs[si]&&!(si===2&&SAVE.echoTint);
+      mBtn(x+w-118,ry+4,94,30,"BUY",{fill:canBuy?"#6d28d9":"rgba(60,40,90,.5)",stroke:canBuy?"#ffd700":"#4a3a5f",col:canBuy?"#fff":"#8b7bb8",size:11});
+    }
+  }
+  mBtn(x+w-118,y+hh-58,100,38,"CLOSE",{fill:"#3a2a63",stroke:"#a78bfa",col:"#e8dff5",size:12});
+  ctx.textBaseline="alphabetic";
+}
+function echoPanelTap(p){
+  if(!ECHOES.open)return false;
+  echoWeekCheck();
+  var th=TH(),top=th+14,x=30,w=W-60,y=top,hh=H-top-24,r=echoRank();
+  if(hitBtn(x+w/2-196,y+44,180,30,p)){ECHOES.tab="main";SFX.uiTap();return true;}
+  if(hitBtn(x+w/2+16,y+44,180,30,p)){ECHOES.tab="spend";SFX.uiTap();return true;}
+  if(ECHOES.tab==="main"){
+    var mods=echoModsList();
+    for(var mi=0;mi<mods.length;mi++){
+      var m=mods[mi],mw=150,mx=x+24+mi*(mw+12),my=y+194;
+      if(hitBtn(mx,my,mw,34,p)&&p.x>=mx&&p.x<=mx+mw&&p.y>=my&&p.y<=my+34){
+        if(r<m.minRank){SFX.deny();return true;}
+        if(ECHOES.sel[m.id]){delete ECHOES.sel[m.id];SFX.uiTap();return true;}
+        var n=0;for(var k in ECHOES.sel)if(ECHOES.sel[k])n++;
+        if(n>=2){questToast("Max 2 modifiers","#ff9aa8");return true;}
+        ECHOES.sel[m.id]=true;SFX.uiTap();return true;
+      }
+    }
+    if(hitBtn(x+w-250,y+hh-58,110,38,p)){ECHOES.open=false;echoStart();return true;}
+  }else{
+    for(var si=0;si<3;si++){var ry=y+150+si*42;if(hitBtn(x+w-118,ry+4,94,30,p)){echoBuy(si);return true;}}
+  }
+  if(hitBtn(x+w-118,y+hh-58,100,38,p)){ECHOES.open=false;SFX.uiTap();return true;}
+  return true; /* swallow taps while open */
+}
+
 function sqAccept(id){var q=sqById(id);if(!q||sqDone(id)||G.sqActive===id)return;G.sqActive=id;G.sqHave=0;SAVE.sqA={id:id,have:0};saveWrite();questToast("Quest accepted: "+q.n);} /* EXP30: persists */
 function sqProgress(kind,amt){
   if(!G||!G.sqActive)return false;
@@ -511,6 +761,7 @@ function expqKill(e){
   mqProgress("kill",1);
   if(e&&(e.affix||e.elite||e.type==="colossus")){mqProgress("killElite",1);sqProgress("killElite",1);}
   sqProgress("kill",1);
+  bountyProgress("kill",1); /* BATCH E ITEM 2 */
   /* collect-token drops: 35% chance from gate-appropriate foes */
   if(Math.random()<0.35)maybeDropToken();
 }
@@ -535,9 +786,61 @@ function expqBoss(act){
 function expqTokenPickup(it){
   G.collectKind=it.token;G.collectN=(G.collectN||0)+1;
   mqProgress("collectToken",1);sqProgress("collectToken",1);
+  bountyProgress("collect",1); /* BATCH E ITEM 2: any token in the bounty's gate counts */
   var tk=TOKEN_ITEMS[it.token]||{n:"Token",col:"#fff"};
   floatText(it.x,it.y-18,tk.n,tk.col);SFX.pickup();
 }
+/* ============================================================
+   BATCH E ITEM 2 - BOUNTY BOARD: 3 daily bounties in the gate-1
+   village. KILL/COLLECT/REACH reuse the side-quest event hooks.
+   Rewards hard-capped: total <=400g/day + 1 SMALL scroll.
+   Local-midnight regen (day key in save). docs/BATCH_E_BRIEF.md 2.x
+   ============================================================ */
+var BNT={open:false};
+function bountyDayKey(){var d=new Date();return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate();}
+function bountyGateName(g){return LEVEL_THEMES[(g-1)%LEVEL_THEMES.length].name;}
+function bountyGen(){
+  var day=bountyDayKey();
+  if(SAVE.bounty&&SAVE.bounty.day===day)return;
+  var seed=Math.floor(Math.random()*1e9),list=[],golds=0;
+  var scrollAt=Math.floor(hash1(seed*0.013+3)*3); /* exactly one bounty carries the small scroll */
+  var COLLECT_GATES=[2,3,7]; /* gates where tokens naturally drop */
+  for(var i=0;i<3;i++){
+    var kindR=hash1(seed*0.003+i*7.3),top=Math.min(12,maxGate());
+    var kind=kindR<0.45?"kill":(kindR<0.75&&top>=2?"collect":"reach");
+    var g;
+    if(kind==="collect"){var cg=[];for(var c=0;c<COLLECT_GATES.length;c++)if(COLLECT_GATES[c]<=top)cg.push(COLLECT_GATES[c]);
+      if(!cg.length){kind="kill";g=1+Math.floor(hash1(seed*0.007+i*13.7)*top);}else g=cg[Math.floor(hash1(seed*0.007+i*13.7)*cg.length)];}
+    else g=1+Math.floor(hash1(seed*0.007+i*13.7)*top);
+    var n=kind==="kill"?(10+Math.floor(hash1(seed*0.011+i*3.1)*6)):(kind==="collect"?(2+Math.floor(hash1(seed*0.017+i*5.9)*2)):1);
+    var gold=80+Math.floor(hash1(seed*0.019+i*9.2)*51);
+    if(golds+gold>400)gold=Math.max(0,400-golds);
+    golds+=gold;
+    var label=kind==="kill"?("Bounty: slay "+n+" in "+bountyGateName(g)):
+              (kind==="collect"?("Bounty: "+n+" tokens, "+bountyGateName(g)):
+              ("Bounty: reach "+bountyGateName(g)));
+    list.push({kind:kind,g:g,n:n,gold:gold,scroll:i===scrollAt,label:label,acc:false,have:0,done:false});
+  }
+  SAVE.bounty={day:day,seed:seed,list:list};saveWrite();
+}
+function bountyComplete(b){
+  b.done=true;
+  if(b.gold){SAVE.gold+=b.gold;SAVE.qGold=(SAVE.qGold||0)+b.gold;}
+  if(b.scroll)xpScrollGive(1); /* SMALL only, per guardrail */
+  saveWrite();
+  questToast("Bounty complete +"+b.gold+"g","#ffd700");SFX.questDone();
+}
+function bountyProgress(kind,amt){
+  if(!G||!SAVE.bounty)return;
+  var L=SAVE.bounty.list;
+  for(var i=0;i<L.length;i++){var b=L[i];
+    if(!b.acc||b.done)continue;
+    if(kind==="reach"){if(b.kind==="reach"&&G.act===b.g){b.have=1;bountyComplete(b);}continue;}
+    if(b.kind!==kind||G.act!==b.g)continue;
+    b.have+=amt;if(b.have>=b.n)bountyComplete(b);else saveWrite();
+  }
+}
+function bountyBoardPos(){return {x:ACX+180,y:ACY+150};} /* near the well, off NPC spots (those sit >300 out) */
 function activeQuestCount(){var n=0;if(mqGoalActive())n++;if(G&&G.sqActive)n++;return n;}
 /* --- quest log panel (reuses celestial backdrop painter) --- */
 var QLOG={open:false,sel:-1,scroll:0};
@@ -554,6 +857,10 @@ function drawQuestLog(){
   if(mqGoalActive()){var m=mqStep();list.push({main:true,q:m,have:SAVE.mq.have});}
   else list.push({main:true,done:true});
   if(G&&G.sqActive)list.push({q:sqById(G.sqActive),have:G.sqHave});
+  if(SAVE.bounty&&SAVE.bounty.day===bountyDayKey()){ /* BATCH E ITEM 2: accepted bounties in the log */
+    var BL=SAVE.bounty.list;
+    for(var bi=0;bi<BL.length;bi++){var bb=BL[bi];if(bb.acc&&!bb.done)list.push({bounty:bb});}
+  }
   var avail=[];for(var i=0;i<SIDEQ.length;i++){var sq=SIDEQ[i];if(!sqDone(sq.id)&&sq.id!==(G&&G.sqActive)&&sq.g<=(G?G.act:1)&&sq.g<=maxGate())avail.push(sq);}
   for(var j=0;j<avail.length;j++)list.push({avail:avail[j]});
   for(var k=0;k<list.length;k++){
@@ -565,18 +872,20 @@ function drawQuestLog(){
     ctx.strokeStyle=li.main?"rgba(255,215,0,.55)":"rgba(139,92,246,.45)";ctx.lineWidth=1.4;
     rrect(bx,cy,bw,rh,10);ctx.stroke();ctx.restore();
     ctx.textAlign="left";ctx.fillStyle="#ffd700";ctx.font="bold 13px Nunito, 'Trebuchet MS', sans-serif";
-    var nm=li.done?"THE FALLING WORD — COMPLETE":(li.main?(li.q?li.q.n:""):(li.avail?li.avail.n:li.q.n));
+    var nm=li.done?"THE FALLING WORD — COMPLETE":(li.bounty?li.bounty.label:(li.main?(li.q?li.q.n:""):(li.avail?li.avail.n:li.q.n)));
     if(li.main){ctx.fillStyle="#ffd700";ctx.fillText("★ "+nm,bx+14,cy+22);}
+    else if(li.bounty){ctx.fillStyle="#ffd24a";ctx.fillText("B "+nm,bx+14,cy+22);} /* BATCH E ITEM 2 */
     else if(li.avail){ctx.fillStyle="#c4b5fd";ctx.fillText("· "+nm+" (available)",bx+14,cy+22);}
     else{ctx.fillStyle="#e8dff5";ctx.fillText("· "+nm,bx+14,cy+22);}
     ctx.fillStyle="#b8a8d8";ctx.font="12px Nunito, 'Trebuchet MS', sans-serif";
     var ob="";
     if(li.main&&!li.done)ob=li.q.txt+" ("+Math.min(SAVE.mq.have,li.q.n2)+"/"+li.q.n2+")";
+    else if(li.bounty)ob="Expires at midnight ("+Math.min(li.bounty.have,li.bounty.n)+"/"+li.bounty.n+")"; /* BATCH E ITEM 2 */
     else if(li.q)ob=li.q.txt+" ("+Math.min(li.have,li.q.n2)+"/"+li.q.n2+")";
     else if(li.avail)ob=li.avail.txt;
     else ob="The word is relit. Act II waits.";
     fitFont(ob,12,false,bw-120);ctx.fillText(ob,bx+14,cy+42);
-    ctx.textAlign="right";ctx.fillStyle="#8b7bb8";ctx.fillText(li.main?"MAIN":"SIDE",bx+bw-12,cy+22);
+    ctx.textAlign="right";ctx.fillStyle="#8b7bb8";ctx.fillText(li.main?"MAIN":(li.bounty?"BOUNTY":"SIDE"),bx+bw-12,cy+22);
     cy+=rh+10;
   }
   /* detail of the selected quest */
@@ -584,9 +893,9 @@ function drawQuestLog(){
     var li2=list[QLOG.sel],dy2=y+hh-108;
     panel(x+8,dy2,w-16,96,12);
     ctx.textAlign="left";ctx.fillStyle="#e8dff5";ctx.font="12px Nunito, 'Trebuchet MS', sans-serif";
-    var det=li2.main?(li2.done?"Every verse is recovered.":"\""+(li2.q?li2.q.txt:"")+"\""):(li2.avail?"Talk to "+npcNameFor(li2.avail.npc)+" to accept.":"\""+li2.q.txt+"\"");
+    var det=li2.bounty?(li2.bounty.label+" — expires at midnight."):(li2.main?(li2.done?"Every verse is recovered.":"\""+(li2.q?li2.q.txt:"")+"\""):(li2.avail?"Talk to "+npcNameFor(li2.avail.npc)+" to accept.":"\""+(li2.q?li2.q.txt:"")+"\"")); /* BATCH E ITEM 2: bounty rows never deref li2.q */
     fitFont(det,12,false,w-48);ctx.fillText(det,x+24,dy2+28);
-    if(!li2.main&&li2.q&&!sqDone(li2.q.id)){
+    if(!li2.main&&!li2.bounty&&li2.q&&!sqDone(li2.q.id)){ /* BATCH E ITEM 2 */
       var b1=mBtn(x+w-230,dy2+44,100,38,"ABANDON",{fill:"#4a1f2a",stroke:"#ff7a8a",col:"#ff9aa8",size:12});
       var b2=mBtn(x+w-118,dy2+44,100,38,"CLOSE",{fill:"#3a2a63",stroke:"#a78bfa",col:"#e8dff5",size:12});
     }else{mBtn(x+w-118,dy2+44,100,38,"CLOSE",{fill:"#3a2a63",stroke:"#a78bfa",col:"#e8dff5",size:12});}
@@ -608,6 +917,10 @@ function questLogTap(p){
   var cy=y+56,list=[];
   if(mqGoalActive())list.push({main:true});else list.push({main:true,done:true});
   if(G&&G.sqActive)list.push({});
+  if(SAVE.bounty&&SAVE.bounty.day===bountyDayKey()){ /* BATCH E ITEM 2: accepted bounties in the log */
+    var BL=SAVE.bounty.list;
+    for(var bi=0;bi<BL.length;bi++){var bb=BL[bi];if(bb.acc&&!bb.done)list.push({bounty:bb});}
+  }
   var avail=[];for(var i=0;i<SIDEQ.length;i++){var sq=SIDEQ[i];if(!sqDone(sq.id)&&sq.id!==(G&&G.sqActive)&&sq.g<=(G?G.act:1)&&sq.g<=maxGate())avail.push(sq);}
   for(var j=0;j<avail.length;j++)list.push({});
   for(var k=0;k<list.length;k++){var rh=64;if(hitBtn(x+16,cy,w-32,rh,p)){QLOG.sel=(QLOG.sel===k)?-1:k;SFX.uiTap();return true;}cy+=rh+10;if(cy>y+hh)break;}
@@ -705,6 +1018,67 @@ function rollNPCs(){ /* called from prepareGate after rollVillage: one spot each
     if(ok)G.npcs.push({id:id,x:x,y:y,r:18,t:0});
   }
 }
+
+/* BATCH E ITEM 2: the board prop (2 dark rects + 3 parchment rects) + "!" while unclaimed */
+function drawBountyBoard(cam){
+  if(!G||G.act!==1)return;
+  bountyGen();
+  var bp=bountyBoardPos();
+  if(bp.x<cam.x-80||bp.x>cam.x+W+80||bp.y<cam.y-100||bp.y>cam.y+H+80)return;
+  ctx.save();ctx.translate(bp.x,bp.y);
+  ctx.fillStyle="rgba(6,2,14,.3)";ctx.beginPath();ctx.ellipse(0,26,20,6,0,0,7);ctx.fill();
+  ctx.fillStyle="#2b1c10";ctx.fillRect(-4,-6,8,32);          /* post */
+  ctx.fillStyle="#3a2817";ctx.fillRect(-26,-34,52,32);        /* board */
+  ctx.strokeStyle="#1c120a";ctx.lineWidth=1.4;ctx.strokeRect(-26,-34,52,32);
+  ctx.fillStyle="#d8c9a8";                                      /* 3 parchment notes */
+  ctx.fillRect(-21,-29,13,16);ctx.fillRect(-5,-30,12,18);ctx.fillRect(9,-28,12,15);
+  ctx.fillStyle="rgba(60,40,20,.5)";
+  ctx.fillRect(-19,-25,9,1.5);ctx.fillRect(-19,-21,9,1.5);ctx.fillRect(-3,-25,8,1.5);ctx.fillRect(11,-24,8,1.5);
+  var un=0,L=(SAVE.bounty&&SAVE.bounty.list)||[];
+  for(var i=0;i<L.length;i++)if(!L[i].acc&&!L[i].done)un++;
+  if(un>0){var bob=Math.sin((G.t||0)*3)*3; /* same gold "!" glyph idiom as NPC markers */
+    ctx.fillStyle="#ffd700";ctx.font="bold 20px Cinzel, Georgia, serif";ctx.textAlign="center";
+    ctx.fillText("!",0,-44+bob);}
+  ctx.restore();
+}
+function bountyBoardHit(p){
+  if(!G||G.act!==1)return false;
+  var bp=bountyBoardPos(),dx=p.x+G.cam.x-bp.x,dy=p.y+G.cam.y-bp.y;
+  return dx*dx+dy*dy<60*60;
+}
+function drawBountySheet(){
+  if(!BNT.open||!G)return;
+  bountyGen();
+  var bh=150,bx=16,by=H-16-bh-118,bw=W-32;
+  ctx.save();ctx.globalAlpha=.35;ctx.fillStyle="#06030d";ctx.fillRect(0,0,W,H);ctx.restore();
+  panel(bx,by,bw,bh);
+  ctx.textAlign="left";ctx.fillStyle="#ffe9a8";ctx.font="bold 14px Nunito, 'Trebuchet MS', sans-serif";
+  ctx.fillText("BOUNTY BOARD",bx+18,by+24);
+  var L=SAVE.bounty.list;
+  for(var i=0;i<3;i++){var b=L[i],ry=by+38+i*30;
+    ctx.fillStyle=b.done?"#8b7bb8":"#e8dff5";ctx.font="12px Nunito, 'Trebuchet MS', sans-serif";
+    var tx=b.label+"  ("+b.gold+"g"+(b.scroll?" +scroll":"")+")";
+    fitFont(tx,12,false,bw-160);ctx.fillText(tx,bx+18,ry+14);
+    if(b.done)mBtn(bx+bw-110,ry-4,92,26,"DONE",{fill:"#1f3a2a",stroke:"#5abf8a",col:"#9af0c0",size:11});
+    else if(b.acc)mBtn(bx+bw-110,ry-4,92,26,b.have+" / "+b.n,{fill:"#3a2a63",stroke:"#a78bfa",col:"#e8dff5",size:11});
+    else mBtn(bx+bw-110,ry-4,92,26,"ACCEPT",{fill:"#6d28d9",stroke:"#c4b5fd",col:"#fff",size:11});
+  }
+  mBtn(bx+bw-110,by+bh-34,92,26,"CLOSE",{fill:"#3a2a63",stroke:"#a78bfa",col:"#e8dff5",size:11});
+  ctx.textBaseline="alphabetic";
+}
+function bountyTap(p){
+  if(!BNT.open)return false;
+  var bh=150,bx=16,by=H-16-bh-118,bw=W-32;
+  var L=(SAVE.bounty&&SAVE.bounty.list)||[];
+  for(var i=0;i<3&&i<L.length;i++){var b=L[i],ry=by+38+i*30;
+    if(hitBtn(bx+bw-110,ry-4,92,26,p)){
+      if(!b.acc&&!b.done){b.acc=true;saveWrite();questToast("Bounty accepted","#c4b5fd");SFX.uiTap();
+        if(b.kind==="reach"&&G.act===b.g){b.have=1;bountyComplete(b);} }
+      return true;}
+  }
+  if(hitBtn(bx+bw-110,by+bh-34,92,26,p)){BNT.open=false;SFX.uiTap();return true;}
+  return true; /* swallow taps while open */
+}
 function drawNPCs(cam){
   if(!G||!G.npcs)return;
   for(var i=0;i<G.npcs.length;i++){
@@ -783,12 +1157,14 @@ function npcTalk(id){
     }
   }else if(st==="active"){DIA.lines=[n.line,"(already on it: see the quest log)"];DIA.btns=["CLOSE"];}
   else{DIA.lines=[n.line];DIA.btns=["CLOSE"];}
+  if(id==="carto"&&echoUnlocked()){DIA.lines=[n.line,"(he writes: THE PAGES REMEMBER. I CAN RE-READ THEM - LOUDER.)"];DIA.btns=["RE-READ A PAGE","CLOSE"];} /* BATCH E */
   SFX.questAccept();
 }
 function diaClose(){DIA=null;}
 function diaPrimary(){ /* the first button: accept / complete */
   if(!DIA)return;
   var n=NPCS[DIA.npc],st=npcState(DIA.npc);
+  if(DIA.btns[0]==="RE-READ A PAGE"){ECHOES.open=true;DIA=null;return;} /* BATCH E */
   if(DIA.btns[0]==="ACCEPT"&&n.quest)sqAccept(n.quest);
   else if(DIA.btns[0]==="COMPLETE"){
     mqProgress("talk",1); /* main-quest talk step completes here */
@@ -810,8 +1186,9 @@ function drawDialogue(){
   fitFont(line,13,false,bw-36);ctx.fillText(line,bx+18,by+54);
   /* buttons */
   var b2=DIA.btns.length;
+  var wmax=0;for(var i=0;i<b2;i++)wmax=Math.max(wmax,DIA.btns[i].length*8+24);
   for(var i=0;i<b2;i++){
-    var w2=110,x2=bx+bw-18-(b2-i)*118;
+    var w2=Math.max(110,wmax),x2=bx+bw-18-(b2-i)*(w2+8);
     mBtn(x2,by+bh-50,w2,38,DIA.btns[i],{fill:i===0?"#6d28d9":"#3a2a63",stroke:i===0?"#ffd700":"#a78bfa",col:"#e8dff5",size:12});
   }
   ctx.textBaseline="alphabetic";
@@ -819,7 +1196,8 @@ function drawDialogue(){
 function diaRects(){
   if(!DIA)return [];
   var bh=116,bx=16,by=H-16-bh-118,bw=W-32,out=[],b2=DIA.btns.length;
-  for(var i=0;i<b2;i++){var w2=110,x2=bx+bw-18-(b2-i)*118;
+  var wmax=0;for(var i=0;i<b2;i++)wmax=Math.max(wmax,DIA.btns[i].length*8+24);
+  for(var i=0;i<b2;i++){var w2=Math.max(110,wmax),x2=bx+bw-18-(b2-i)*(w2+8);
     out.push({x:x2,y:by+bh-50,w:w2,h:38,act:DIA.btns[i]});}
   return out;
 }
@@ -968,6 +1346,7 @@ function prepareGate(n){
   rollVillage();rollProps();
   questInit();
   rollNPCs(); /* EXP29: villagers with quests */
+  bountyProgress("reach",1); /* BATCH E ITEM 2: arriving at the gate completes REACH bounties */
 }
 /* ---------- BREAKABLE PROPS (D4 brief #7): barrels, urns, crates ----------
    8-10 props per gate, procedurally drawn, smash on any hit (bullet, nova, storm,
@@ -1545,7 +1924,7 @@ function makeLoot(x,y,forceMin,slotForce){
   var slot=slotForce||SLOTS[irand(0,SLOTS.length-1)];
   /* BATCH 3 (B4): uniques — a rare roll from gate 8+; fixed identity and bonus spread,
      legendary tier, own colour and a star mark on the icon. */
-  if((G?G.act:1)>=8&&Math.random()<0.03){
+  if(!ECHO_NO_UNIQUE&&(G?G.act:1)>=8&&Math.random()<0.03){ /* BATCH E econ: echo chests never drop uniques */
     var uq=uniqueFor(slot);
     if(uq&&!uq.taken){ /* each unique drops once per save until worn/lost (sold/salvaged frees it) */
       var itU={id:"u"+(Date.now()%1e7)+"_"+(ITEM_SEQ++),slot:slot,x:x,y:y,t:rand(0,6),tierIdx:3,tierName:"Unique",col:"#ff8ad8",
@@ -1784,8 +2163,10 @@ function craftReroll(i){ /* bag index: reroll ONE stat (the first non-main stat,
   var k2=keys.length>1?keys[irand(0,keys.length-1)]:keys[0];
   var g0=(typeof G!=="undefined"&&G)?(G.act||1):1;
   var cost=Math.round((10+(it.tierIdx||0)*10)*Math.min(4,(1+Math.floor((g0-1)/10)))); /* Q28-BAL: reroll price rises with depth (research 4.4) */
+  if((SAVE.freeRerolls||0)>0){SAVE.freeRerolls--;} /* BATCH E econ: Script-bought affix reroll bypasses the cost once */
+  else{
   if(SAVE.shards<cost){if(CRAFT)CRAFT.toast={txt:"Need "+cost+" shards",t:1.4};SFX.deny();return false;}
-  SAVE.shards-=cost;
+  SAVE.shards-=cost;}
   it.stats[k2]=rollStat(k2,G?G.hero.level:1,TIERS[it.tierIdx||0].mult,keys.length===1);
   it.score=itemScore(it);
   if(CRAFT)CRAFT.toast={txt:STAT_LABEL[k2]+" rerolled: "+statFmt(k2,it.stats[k2]),t:1.6};
@@ -2679,15 +3060,15 @@ function updateAbilities(dt){
   if(h.leap){ /* WARDEN LEAP: eased flight, then a landing shockwave */
     var lp=h.leap;lp.t+=dt;var lk=Math.min(1,lp.t/lp.dur);
     h.x=lp.x0+(lp.x1-lp.x0)*lk;h.y=lp.y0+(lp.y1-lp.y0)*lk;h.vx=0;h.vy=0;h.ifr=Math.max(h.ifr,.2);
-    if(G.trail.length<14)G.trail.push({x:h.x,y:h.y-Math.sin(lk*Math.PI)*62,t:0,col:"#ffd24a",big:1});
+    if(G.trail.length<14)G.trail.push({x:h.x,y:h.y-Math.sin(lk*Math.PI)*62,t:0,col:heroGlowCol(),big:1}); /* BATCH E econ: Echo Gold tint */
     if(lk>=1){
       var ld2=heroMeleeDtype(),ll=G.enemies.slice();
-      G.fx.push({k:"ring",x:h.x,y:h.y,r:190,t:0,life:.5,col:"#ffd24a"});
+      G.fx.push({k:"ring",x:h.x,y:h.y,r:190,t:0,life:.5,col:heroGlowCol()}); /* BATCH E econ: Echo Gold tint */
       G.fx.push({k:"ring",x:h.x,y:h.y,r:100,t:0,life:.3,col:"#ffffff"});
       for(var lq2=0;lq2<ll.length&&STATE==="play";lq2++){var le2=ll[lq2];
         if(dist(le2,h)<190+le2.r){var lan=angTo(h,le2);le2.knock={x:Math.cos(lan)*460,y:Math.sin(lan)*460};
           hitEnemy(le2,h.dmg*3.2*(h.warT>0?1.4:1)*dtMult(ld2,le2),dtCol(ld2),ld2);}}
-      G.fx.push({k:"crater",x:h.x,y:h.y+14,r:150,t:0,life:1.3,col:"#ffd24a"});
+      G.fx.push({k:"crater",x:h.x,y:h.y+14,r:150,t:0,life:1.3,col:heroGlowCol()}); /* BATCH E econ: Echo Gold tint */
       G.fx.push({k:"dust",x:h.x,y:h.y+16,r:170,t:0,life:.7,col:"#d9c7a0"});
       G.shake=Math.max(G.shake,11);burst(h.x,h.y,"#ffd24a",26,280);burst(h.x,h.y+10,"#d9c7a0",18,200);h.leap=null;}
   }
@@ -2706,7 +3087,7 @@ function updateAbilities(dt){
   }
   for(var f=G.fx.length-1;f>=0;f--){G.fx[f].t+=dt;if(G.fx[f].t>=G.fx[f].life)G.fx.splice(f,1);}
   if(h.kick>0)h.kick=Math.max(0,h.kick-dt*8);
-  if(h.dashT>0){G.trail.push({x:h.x,y:h.y,t:0});}
+  if(h.dashT>0){G.trail.push({x:h.x,y:h.y,t:0,col:heroGlowCol()});} /* BATCH E econ: Echo Gold tint */
   for(var q=G.trail.length-1;q>=0;q--){G.trail[q].t+=dt;if(G.trail[q].t>.25)G.trail.splice(q,1);}
 }
 /* ---------- BATCH 2b — ITEM 3: the heal potion (G.potCharge finally usable) ----------
@@ -2770,7 +3151,7 @@ function drinkPotion(){
   if(descentLocks())return false; /* no drinking while the angel is still descending */
   var h=G.hero;
   if(h.hp>=h.maxhp){potNote("HP FULL");return false;} /* nothing to heal — do not waste a charge at full health */
-  var heal=Math.round(h.maxhp*0.4);
+  var heal=Math.round(h.maxhp*0.4*((G.echoActive&&G.echoMods&&G.echoMods.sealed)?0.5:1)); /* BATCH E econ: Sealed Ink */
   h.hp=Math.min(h.maxhp,h.hp+heal);
   G.potCharge--;
   G.potCd=POT_CD;
@@ -2962,7 +3343,7 @@ function mkFoe(type,x,y){
     var af2=ENEMY_AFFIX[irand(0,ENEMY_AFFIX.length-1)];en.affix=af2.n;
     if(af2.sp)en.sp*=af2.sp;if(af2.hp){en.hp*=af2.hp;en.maxhp*=af2.hp;}
     if(af2.dmg)en.dmg*=af2.dmg;if(af2.r)en.r*=af2.r;}
-  if(Math.random()<0.3){
+  if(Math.random()<((G.echoActive&&G.echoMods&&G.echoMods.thick)?0.75:0.3)){ /* BATCH E econ: Thick Pages - more elites, no stat/XP change */
     var af=ENEMY_AFFIX[irand(0,ENEMY_AFFIX.length-1)];en.affix=af.n;
     if(af.sp)en.sp*=af.sp;if(af.hp){en.hp*=af.hp;en.maxhp*=af.hp;}
     if(af.dmg)en.dmg*=af.dmg;if(af.r)en.r*=af.r;
@@ -3548,6 +3929,8 @@ function killEnemy(e){
   achCheck("kills",(SAVE.kills||0)+G.kills); /* BATCH 3 (B7) */
   questEvent("kill",e.boss);
   expqKill(e); /* EXP29: Falling Word + side quests */
+  echoKillTick(); /* BATCH E: echo quota counts every kill, boss or not */
+  if(G.echoActive&&G.echoMods&&G.echoMods.ink&&Math.random()<0.35){G.inkPools=G.inkPools||[];G.inkPools.push({x:e.x,y:e.y,r:46,t:0,life:3});burst(e.x,e.y,"#2a2a70",10,90);} /* BATCH E econ: Lingering Ink (reuses gate-10 pool) */
   if(tal("tithe")>0&&G.hero.hp>0)G.hero.hp=Math.min(G.hero.maxhp,G.hero.hp+tal("tithe"));
   var g=Math.round(irand(e.gold[0],e.gold[1])*(e.boss?1:(1+0.05*Math.min(40,(G.act||1)-1)))*zoneMod(G.area).gold*(1+tal("gold"))*(G.modGold||1)*(G.comboMul||1));G.goldRun+=g;
   var xpMul=(G.modXp||1)*(G.comboMul||1); /* FIX (Dec 18): this multiplier was computed but never applied — TREASURE's +50% XP did nothing */
@@ -3584,6 +3967,8 @@ function killEnemy(e){
     G.storyIdx=G.act;
     G.eBullets.length=0;G.ships=[];
     SAVE.gatesSealed=(SAVE.gatesSealed||0)+1;saveWrite();
+    if(G.act===12&&!SAVE.echoesUnlocked){SAVE.echoesUnlocked=true;SAVE.echoRank=1;SAVE.emberScript=SAVE.emberScript||0;saveWrite();
+      questToast("The pages remember. Echoes unlocked - see the Cartographer.","#ffd700");} /* BATCH E: ENDLINE unlock */
     achCheck("gates",SAVE.gatesSealed); /* BATCH 3 (B7) */
     achCheck("depth",G.act); /* deepest gate reached this run */
     questBossSeal();
@@ -3817,7 +4202,7 @@ function tryDash(){
   }
 }
 function update(dt){
-  if(!G||G.paused||QLOG.open||DIA)return; /* EXP29: quest log + dialogue pause the world */
+  if(!G||G.paused||QLOG.open||DIA||BNT.open)return; /* EXP29 + BATCH E: log/dialogue/bounty sheet pause the world */
   if(G.parts.length>MAXPARTS)G.parts.splice(0,G.parts.length-MAXPARTS); /* LEAD FIX: cap at the very top so it holds in every state (level-up screens return early below) */
   G.t+=dt;G.shake=Math.max(0,G.shake-dt*30);G.flash=Math.max(0,G.flash-dt*2);
   /* GFX PASS 1 (A): corpses age with the run clock in the update loop */
@@ -3898,13 +4283,18 @@ function update(dt){
      landing the first foe must arrive within ~1.5 s, exactly like the Dec 18 pact. */
   var inArrival=descentLocks();
   if(!inArrival){
-    if(!G.spawnedFirst&&G.t>0.35){G.spawnedFirst=true;spawnEnemy();}
+    if(!G.spawnedFirst&&G.t>0.35){G.spawnedFirst=true;if(!G.echoActive)spawnEnemy();}
     G.spawnAcc+=dt*(1+G.t/180)*(G.modSpawn||1);
     var interval=Math.max(.55,2.4-G.t/60);
     var inbound=G.ships?G.ships.length:0;
-    while(G.spawnAcc>interval){G.spawnAcc-=interval;if(G.enemies.length+inbound<42){spawnEnemy();inbound++;}}
-    if(G.kills>=G.killTarget&&!G.bossSpawned&&!G.bossDefeated){spawnBoss();}
-    if(G.enemies.length===0&&inbound===0&&G.kills>0&&!G.bossSpawned&&!G.bossDefeated){spawnEnemy();}
+    if(G.echoActive){ /* BATCH E: echo spawner - density per rank, HARD CAP 15 live */
+      interval=Math.max(.55,interval/echoDensity(G.echoRankRun||1));
+      while(G.spawnAcc>interval){G.spawnAcc-=interval;echoTrySpawn();}
+    }else{
+      while(G.spawnAcc>interval){G.spawnAcc-=interval;if(G.enemies.length+inbound<42){spawnEnemy();inbound++;}}
+    }
+    if(!G.echoActive&&G.kills>=G.killTarget&&!G.bossSpawned&&!G.bossDefeated){spawnBoss();}
+    if(!G.echoActive&&G.enemies.length===0&&inbound===0&&G.kills>0&&!G.bossSpawned&&!G.bossDefeated){spawnEnemy();}
   }
   updateShips(dt);
   /* --- hazards: telegraph, arm, damage, cool-down; staggered per spot --- */
@@ -4762,6 +5152,7 @@ function floorFor(th){
   _sg.drawImage(c,0,0);
   f.save();f.filter="saturate(.62) brightness(.92)";f.drawImage(_sb,0,0,2400,1800);f.restore();
   if(!_tx)f.fillStyle="rgba(8,4,16,.14)",f.fillRect(0,0,2400,1800);
+  f.fillStyle=th.bright?"rgba(70,50,20,.10)":"rgba(6,3,12,.30)";f.fillRect(0,0,AW,AH); /* EXP30 PERF: 'calm the floor' tint baked in (was a per-frame full-screen fill) */
   FLOOR_CACHE[th.decor]=c;return c;
 }
 function tileGrid(f,ts,colA,colB,grout,jitter){
@@ -5321,7 +5712,14 @@ function drawBackgroundRaw(){
       var _fw=Math.min(_fc.width-_fx0,Math.ceil(W)+16),_fh=Math.min(_fc.height-_fy0,Math.ceil(H)+16);
       ctx.drawImage(_fc,_fx0,_fy0,_fw,_fh,_fx0,_fy0,_fw,_fh);
     }else ctx.drawImage(_fc,0,0);
-    ctx.fillStyle=th.bright?"rgba(70,50,20,.10)":"rgba(6,3,12,.30)";ctx.fillRect(rcam.x-4,rcam.y-4,W+8,H+8); /* DEC26: calm the floor */
+    /* EXP30 PERF: the tint is baked into the floor cache; only the margins outside
+       the floor still need it (same rects as the sky margins, in world space) */
+    ctx.fillStyle=th.bright?"rgba(70,50,20,.10)":"rgba(6,3,12,.30)";
+    var _tlx=rcam.x-4,_tty=rcam.y-4,_trx=rcam.x+W+4,_tby=rcam.y+H+4;
+    if(_tlx<0)ctx.fillRect(_tlx,_tty,Math.min(-_tlx,W+8),H+8);
+    if(_trx>AW)ctx.fillRect(Math.max(AW,_tlx),_tty,_trx-Math.max(AW,_tlx),H+8);
+    if(_tty<0)ctx.fillRect(_tlx,_tty,W+8,Math.min(-_tty,H+8));
+    if(_tby>AH)ctx.fillRect(_tlx,Math.max(AH,_tty),W+8,_tby-Math.max(AH,_tty));
     /* interior walls: themed fill, soft shadow, camera-culled */
     if(G.walls)for(var wdi=0;wdi<G.walls.length;wdi++){var wd=G.walls[wdi];if(wd.deco)continue;
       if(wd.x>rcam.x+W+40||wd.x+wd.w<rcam.x-40||wd.y>rcam.y+H+40||wd.y+wd.h<rcam.y-40)continue;
@@ -6480,6 +6878,7 @@ function drawCorpses(){
   }
   ctx.globalAlpha=1;
 }
+var _EGR={}; /* EXP30 PERF: cached per-(r|flash) enemy gradients + HP bar palettes */
 function drawEnemy(e){
   ctx.save();ctx.translate(e.x,e.y);
   var tt=G.t; /* GFX A: shared time base for flicker/animation */
@@ -6506,8 +6905,9 @@ function drawEnemy(e){
     if(e.hitT>0){ctx.save();ctx.globalAlpha=Math.min(1,e.hitT*3)*0.5;ctx.globalCompositeOperation="source-atop";ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(0,-Eh*0.2,Ew*0.55,0,7);ctx.fill();ctx.restore();}
   }
 
-  var aurA=e.type==="boss"?.45:.20,aurC=e.type==="boss"?"#c25a5a":(EN_COL[e.type]||"#a088b8");
-  if(G.enemies.length<26||e.type==="boss")glow(0,0,e.r*(e.type==="boss"?2.6:2.1),aurC,aurA*(.85+.15*Math.sin((G?G.t:0)*4+e.x)));
+  /* BATCH E: auras brightened - visual QA flagged them dim against the vignette */
+  var aurA=e.type==="boss"?.55:.34,aurC=e.type==="boss"?"#d96a6a":(EN_COL[e.type]||"#b49ccf");
+  if(G.enemies.length<26||e.type==="boss")glow(0,0,e.r*(e.type==="boss"?2.7:2.3),aurC,aurA*(.85+.15*Math.sin((G?G.t:0)*4+e.x)));
   ctx.fillStyle="rgba(0,0,0,.5)";ctx.beginPath();ctx.ellipse(0,e.r*.85,e.r*1.0,e.r*.38,0,0,7);ctx.fill();
   /* GFX A rev2: the neon ring is gone - a thin contact shadow ring tinted from
      the level theme (bosses keep a stronger ring). */
@@ -6697,8 +7097,9 @@ function drawEnemy(e){
       ctx.fillStyle=flash?"#fff":(s3%2?"rgba(125,215,255,.5)":"rgba(90,175,240,.36)");
       ctx.beginPath();ctx.ellipse(-e.r*(.45+s3*.48),Math.sin(sa)*e.r*.3,e.r*(.42-s3*.09),e.r*(.34-s3*.08),0,0,7);ctx.fill();}
     /* teardrop body: round head at the front, drawn-out point at the back */
-    var wg=ctx.createRadialGradient(e.r*.3,-e.r*.08,e.r*.12,0,0,e.r*1.05);
-    wg.addColorStop(0,flash?"#fff":"#f2fdff");wg.addColorStop(.5,flash?"#fff":"rgba(140,225,255,.9)");wg.addColorStop(1,"rgba(60,150,205,.55)");
+    var _wgK="w"+e.r+(flash?"f":""),wg=_EGR[_wgK];
+    if(!wg){wg=ctx.createRadialGradient(e.r*.3,-e.r*.08,e.r*.12,0,0,e.r*1.05);
+      wg.addColorStop(0,flash?"#fff":"#f2fdff");wg.addColorStop(.5,flash?"#fff":"rgba(140,225,255,.9)");wg.addColorStop(1,"rgba(60,150,205,.55)");_EGR[_wgK]=wg;}
     ctx.fillStyle=wg;
     ctx.beginPath();ctx.moveTo(-e.r*1.05,Math.sin(tt*5)*e.r*.08);
     ctx.quadraticCurveTo(-e.r*.4,-e.r*.8,e.r*.6,-e.r*.35);
@@ -6754,8 +7155,9 @@ function drawEnemy(e){
     /* shield drop shadow, then the big shaded round shield held in front */
     ctx.fillStyle="rgba(4,2,12,.55)";
     ctx.beginPath();ctx.ellipse(e.r*1.02,e.r*.12,e.r*.74,e.r*.82,0,0,7);ctx.fill();
-    var ssg=ctx.createRadialGradient(e.r*.7,-e.r*.24,e.r*.1,e.r*.95,0,e.r*.95);
-    ssg.addColorStop(0,flash?"#fff":"#eef3ff");ssg.addColorStop(.55,flash?"#fff":"#9fb0d4");ssg.addColorStop(1,flash?"#fff":"#4c5c8a");
+    var _ssK="s"+e.r+(flash?"f":""),ssg=_EGR[_ssK];
+    if(!ssg){ssg=ctx.createRadialGradient(e.r*.7,-e.r*.24,e.r*.1,e.r*.95,0,e.r*.95);
+      ssg.addColorStop(0,flash?"#fff":"#eef3ff");ssg.addColorStop(.55,flash?"#fff":"#9fb0d4");ssg.addColorStop(1,flash?"#fff":"#4c5c8a");_EGR[_ssK]=ssg;}
     ctx.fillStyle=ssg;
     ctx.beginPath();ctx.arc(e.r*.95,0,e.r*.85,0,7);ctx.fill();
     ctx.strokeStyle="#f0f5ff";ctx.lineWidth=2.2;ctx.stroke();
@@ -7112,8 +7514,9 @@ function drawEnemy(e){
       ctx.quadraticCurveTo((wt-1)*e.r*.5+Math.sin(wph)*e.r*.3,e.r*.8,(wt-1)*e.r*.42+Math.sin(wph)*e.r*.5,e.r*1.35);
       ctx.lineTo((wt-1)*e.r*.42+Math.sin(wph)*e.r*.5+6,e.r*1.2);
       ctx.quadraticCurveTo((wt-1)*e.r*.6,e.r*.6,(wt-1)*e.r*.42+8,e.r*.3);ctx.closePath();ctx.fill();}
-    var wgr=ctx.createLinearGradient(0,-e.r-8,0,e.r);
-    wgr.addColorStop(0,flash?"#fff":"rgba(235,246,255,.95)");wgr.addColorStop(1,flash?"#fff":"rgba(150,190,235,.5)");
+    var _wrK="r"+e.r+(flash?"f":""),wgr=_EGR[_wrK];
+    if(!wgr){wgr=ctx.createLinearGradient(0,-e.r-8,0,e.r);
+      wgr.addColorStop(0,flash?"#fff":"rgba(235,246,255,.95)");wgr.addColorStop(1,flash?"#fff":"rgba(150,190,235,.5)");_EGR[_wrK]=wgr;}
     ctx.fillStyle=wgr;
     ctx.beginPath();ctx.moveTo(0,-e.r-8);ctx.quadraticCurveTo(e.r,-e.r*.4,0,e.r);ctx.quadraticCurveTo(-e.r,-e.r*.4,0,-e.r-8);ctx.closePath();ctx.fill();
     ctx.strokeStyle="rgba(255,255,255,.9)";ctx.lineWidth=1.5;ctx.stroke();
@@ -7274,6 +7677,17 @@ function drawEnemy(e){
        only the ambient eye glow remains shared. */
     var er=e.r,ey=e.type==="hexer"?-er*.3:-er*.2;
     var ec=EN_EYE[e.type]||"#fff";glow(0,ey,er*.8,ec,.6);
+    /* BATCH E 3.1: aura stroke clamp >=0.45 + upper-left rim light in a lightened palette tint.
+       One stroke around the body footprint — ~1 draw call, inside the 15-enemy cap. */
+    var acl=EN_COL[e.type]||"#b49ccf",am=acl.match(/^#(..)(..)(..)$/);
+    if(am){var rr=parseInt(am[1],16),gg=parseInt(am[2],16),bb2=parseInt(am[3],16);
+      var _lum=(rr*2+gg*3+bb2)/6/255,_lf=.45+.35*(1-_lum); /* rev5: darker palette -> stronger lift */
+      var lr=Math.min(255,Math.round(rr+(255-rr)*_lf)),lg=Math.min(255,Math.round(gg+(255-gg)*_lf)),lb=Math.min(255,Math.round(bb2+(255-bb2)*_lf));
+      ctx.strokeStyle="rgba("+lr+","+lg+","+lb+",0.8)";ctx.lineWidth=3; /* rev4: ring cleared outside every silhouette; alpha floor >=0.45 held */
+      var _rw=(e.type==="brute"||e.type==="colossus"||e.type==="shieldbearer")?1.55:1.28; /* rev6: wide bodies need a wider ring */
+      ctx.beginPath();ctx.arc(0,-er*.1,er*_rw,0,7);ctx.stroke();
+      ctx.strokeStyle="rgba(255,255,255,0.35)";ctx.lineWidth=3;         /* rim light, upper-left arc */
+      ctx.beginPath();ctx.arc(0,-er*.1,er*(_rw+.05),Math.PI*0.85,Math.PI*1.55);ctx.stroke();}
   }
   ctx.restore();
   // hp bar: framed, with a dark backing, so it reads on any floor
@@ -7281,9 +7695,10 @@ function drawEnemy(e){
     var bw=Math.max(e.r*2.6,44)*(e.type==="boss"?1:1.1),bx=e.x-bw/2,by=e.y-e.r*1.15-17,pc=Math.max(0,e.hp/e.maxhp);
     ctx.fillStyle="rgba(6,2,12,.92)";ctx.fillRect(bx-2,by-2,bw+4,9);
     ctx.strokeStyle="rgba(235,225,255,.55)";ctx.lineWidth=1;ctx.strokeRect(bx-1.5,by-1.5,bw+3,8);
-    var hg=ctx.createLinearGradient(0,by,0,by+5);
-    if(e.boss){hg.addColorStop(0,"#ffe680");hg.addColorStop(1,"#c9972a");}else if(pc<.3){hg.addColorStop(0,"#ffd0d0");hg.addColorStop(1,"#ff3a3a");}else{hg.addColorStop(0,"#d6ffb0");hg.addColorStop(1,"#4fb04a");}
-    ctx.fillStyle=hg;ctx.fillRect(bx,by,bw*pc,5);
+    var _hpK=e.boss?"hb":(pc<.3?"hl":"hh"),hg=_EGR[_hpK];
+    if(!hg){hg=ctx.createLinearGradient(0,0,0,5);
+      if(e.boss){hg.addColorStop(0,"#ffe680");hg.addColorStop(1,"#c9972a");}else if(pc<.3){hg.addColorStop(0,"#ffd0d0");hg.addColorStop(1,"#ff3a3a");}else{hg.addColorStop(0,"#d6ffb0");hg.addColorStop(1,"#4fb04a");}_EGR[_hpK]=hg;}
+    ctx.save();ctx.translate(0,by);ctx.fillStyle=hg;ctx.fillRect(bx,0,bw*pc,5);ctx.restore();
   }
 }
 /* CINEMATIC VIGNETTE (cached): soft darkening at screen edges + faint top glow.
@@ -7294,7 +7709,7 @@ function vignette(){
   var c=document.createElement('canvas');c.width=W;c.height=H;
   var g=c.getContext('2d');
   var rg=g.createRadialGradient(W/2,H/2,H*.32,W/2,H/2,H*.78);
-  rg.addColorStop(0,'rgba(0,0,0,0)');rg.addColorStop(1,'rgba(4,2,10,.26)');
+  rg.addColorStop(0,'rgba(0,0,0,0)');rg.addColorStop(1,'rgba(4,2,10,.16)'); /* BATCH E 3.1.3: -0.10 for corner-enemy readability */
   g.fillStyle=rg;g.fillRect(0,0,W,H);
   /* soft light wash behind the top HUD band: lifts the top instead of sinking it */
   var tg=g.createLinearGradient(0,0,0,150);
@@ -7307,10 +7722,10 @@ function drawGradeFog(){ /* VIS27: per-biome grading wash + slow drifting fog - 
   if(!G)return;
   /* EXP30 PERF: all three layers composite into one reused canvas rebuilt every 3rd
      frame (fog drifts <0.5 px/frame, so 20 Hz is invisible); per frame = one blit. */
-  var _ghW=Math.max(2,W>>1),_ghH=Math.max(2,H>>1),_gfc=_GF.__comp;
-  if(_gfc&&_gfc.width===_ghW&&_gfc.height===_ghH&&(_GF.__compN=(_GF.__compN||0)+1)%3!==1){ctx.drawImage(_gfc,0,0,_ghW,_ghH,0,0,W,H);return;}
+  var _ghW=Math.max(2,W>>2),_ghH=Math.max(2,H>>2),_gfc=_GF.__comp;
+  if(_gfc&&_gfc.width===_ghW&&_gfc.height===_ghH&&(_GF.__compN=(_GF.__compN||0)+1)%4!==1){ctx.drawImage(_gfc,0,0,_ghW,_ghH,0,0,W,H);return;}
   if(!_gfc||_gfc.width!==_ghW||_gfc.height!==_ghH){_gfc=_GF.__comp=document.createElement("canvas");_gfc.width=_ghW;_gfc.height=_ghH;_GF.__compN=1;}
-  var _octx=ctx;ctx=_gfc.getContext("2d");ctx.setTransform(.5,0,0,.5,0,0);ctx.clearRect(0,0,W,H); /* half-res: same W/H coordinates, half the pixels */
+  var _octx=ctx;ctx=_gfc.getContext("2d");ctx.setTransform(.25,0,0,.25,0,0);ctx.clearRect(0,0,W,H); /* quarter-res: same W/H coordinates, 1/16 the pixels */
   try{
   var th=levelTheme(),ftt=(G.t||0);
   var gt=th.tint[0].match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/); /* biome signature colour from the theme */
@@ -7369,6 +7784,7 @@ function drawWorld(){
   var _bl=bleedOn(); /* world fills the whole phone screen, under the notch margins too */
   drawBackground();
   if(G&&G.npcs&&G.cam)drawNPCs(G.cam); /* EXP29: villagers draw under everything HUD-ish */
+  drawBountyBoard(G.cam); /* BATCH E ITEM 2 */
   if(G&&G.inkPools&&G.cam){ /* EXP29: inkborn pools */
     ctx.save();
     for(var ip=0;ip<G.inkPools.length;ip++){var pl=G.inkPools[ip];
@@ -7620,6 +8036,11 @@ function drawHUD(){
   }else if(!LAND){
   ctx.save();ctx.scale(UIK,UIK);
   hudPanel(8,8,262,COARSE?116:148); /* B6C: taller PC panel so the C hint clears the weapon line */
+  if(G.echoActive){ /* BATCH E econ: ECHO badge beside the HP cluster (max 6 chars) */
+    ctx.textAlign="left";ctx.textBaseline="middle";ctx.font="bold 12px Nunito, 'Trebuchet MS', sans-serif";
+    rrect(278,8,74,26,6);ctx.fillStyle="rgba(12,8,26,.88)";ctx.fill();ctx.strokeStyle="rgba(255,215,0,.6)";ctx.lineWidth=1;rrect(278,8,74,26,6);ctx.stroke();
+    ctx.fillStyle="#ffd700";var eb="ECHO "+(G.echoRankRun||1);if(eb.length>6)eb="ECHO"+(G.echoRankRun||1);ctx.fillText(eb,286,22);
+    ctx.textBaseline="alphabetic";}
   var hpPct=Math.max(0,h.hp/h.maxhp);
   ornBar(14,14,220,24,hpPct,hpPct<.3?"#e0303f":"#c93a58"); /* B6C: recessed trough, gold edge, ticks */
   drawHeartIcon(30,26,9);
@@ -9568,6 +9989,10 @@ function drawHUDLand(h){
   ctx.save();ctx.shadowBlur=0;
   /* left: health, xp, level, gear */
   hudBox(P,P,340,170);
+  if(G.echoActive){ /* BATCH E econ: ECHO badge beside the HP cluster (max 6 chars) */
+    ctx.save();ctx.textAlign="left";ctx.textBaseline="middle";ctx.font=UF(10.5,true);
+    rrect(P+346,P+8,72,26,6);ctx.fillStyle="rgba(12,8,26,.88)";ctx.fill();ctx.strokeStyle="rgba(255,215,0,.6)";ctx.lineWidth=1;rrect(P+346,P+8,72,26,6);ctx.stroke();
+    ctx.fillStyle="#ffd700";var eb="ECHO "+(G.echoRankRun||1);if(eb.length>6)eb="ECHO"+(G.echoRankRun||1);ctx.fillText(eb,P+354,P+22);ctx.restore();}
   var hpPct=Math.max(0,h.hp/h.maxhp);
   ornBar(LX,P+14,BW,40,hpPct,hpPct<.3?"#e0303f":"#bf3552",9); /* B6C: recessed trough, gold edge, ticks */
   drawHeartIcon(LX+14,P+34,7.5);
@@ -9841,10 +10266,13 @@ cv.addEventListener("touchstart",function(e){
     var p=toLogical(e.changedTouches[i]);
     if(STATE==="play"){
       if(QLOG.open){if(questLogTap(p))continue;} /* EXP29 */
+      if(ECHOES.open){if(echoPanelTap(p))continue;} /* BATCH E */
       if(DIA){if(diaTap(p))continue;} /* EXP29: dialogue swallows taps while open */
+      if(BNT.open){if(bountyTap(p))continue;} /* BATCH E ITEM 2 */
       if(!G.paused&&!QLOG.open){
         var npc0=npcHit(p);
         if(npc0){npcTalk(npc0.id);continue;}
+        if(bountyBoardHit(p)){BNT.open=true;SFX.uiTap();continue;} /* BATCH E ITEM 2 */
       }
       if(questLogTapBtn(p))continue;
       if(G.paused){if(pauseIconHit(p)){G.paused=false;continue;}handlePauseTap(p);continue;}
@@ -9905,10 +10333,13 @@ cv.addEventListener("mousedown",function(e){
   if(!G){handleTap(p);return;}
   if(STATE==="play"){
     if(QLOG.open){if(questLogTap(p))return;} /* EXP29 */
+    if(ECHOES.open){if(echoPanelTap(p))return;} /* BATCH E */
     if(DIA){if(diaTap(p))return;} /* EXP29 */
+    if(BNT.open){if(bountyTap(p))return;} /* BATCH E ITEM 2 */
     if(!G.paused&&!QLOG.open){
       var npc0=npcHit(p);
       if(npc0){npcTalk(npc0.id);return;}
+      if(bountyBoardHit(p)){BNT.open=true;SFX.uiTap();return;} /* BATCH E ITEM 2 */
     }
     if(questLogTapBtn(p))return;
     if(G.paused){if(pauseIconHit(p)){G.paused=false;return;}handlePauseTap(p);return;}
@@ -10218,8 +10649,10 @@ function frame(now){
     if(STATE==="play"){if(G&&G.hitStop>0){G.hitStop-=dt;update(dt*.12);}else update(dt);}
     if(STATE==="play"){musTick(dt);if(!frame.mcp||now-frame.mcp>1000){frame.mcp=now;musCombatPoll();}} /* EXP29 */
     drawWorld();drawHUD();drawCombo();
-    drawQuestToasts(dt);if(QLOG.open)drawQuestLog(); /* EXP29 */
+    drawQuestToasts(dt);if(QLOG.open)drawQuestLog();
+  if(ECHOES.open)drawEchoPanel(); /* BATCH E */ /* EXP29 */
     if(DIA&&STATE==="play")drawDialogue(); /* EXP29 */
+    if(BNT.open&&STATE==="play")drawBountySheet(); /* BATCH E ITEM 2 */
     if(STATE==="levelup")drawLevelUp();
   }else if(STATE==="lobby")drawLobby();
   else if(STATE==="shop")drawShop();else if(STATE==="gemshop"){if(IOS_BUILD||!PAYMENTS_ON){STATE="shop";}else drawGemShop();}
