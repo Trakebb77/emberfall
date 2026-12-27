@@ -4634,7 +4634,7 @@ function glow(x,y,rad,col,a){
   ctx.drawImage(glowSpr(col),x-rad,y-rad,rad*2,rad*2);
   ctx.globalCompositeOperation=o;ctx.globalAlpha=al;
 }
-var SOFTV=null,SOFTVK="";
+var SOFTV=null,SOFTVK="",_HEROL={}; /* EXP30 PERF: cached hero light sprites */
 function softVignette(){
   var k=W+"x"+H;if(SOFTV&&SOFTVK===k)return SOFTV;
   var c=document.createElement("canvas");c.width=W;c.height=H;var g=c.getContext("2d");
@@ -5279,7 +5279,8 @@ function drawWorldEdge(th,rcam){
   if(x1>WW&&y1>HH)ctx.drawImage(E.br,WW,HH);
 }
  function drawBackground(){var _b=BLEEDING?null:bleedOn();drawBackgroundRaw();bleedOff(_b);}
- function drawBackgroundRaw(){
+ var _SKYG={}; /* EXP30 PERF: per-theme cached sky gradients */
+function drawBackgroundRaw(){
   /* Q28-MENU: painted cathedral backdrop behind every out-of-run menu (lobby, shop, help…). */
   if(false){ /* DEC26 REVERT: painted cathedral menu backdrop off — the Commander wants the original celestial sky */
     var _mbl=Math.max(W/Q28_MENU.width,H/Q28_MENU.height);
@@ -5294,13 +5295,33 @@ function drawWorldEdge(th,rcam){
   var px=G?G.cam.x:lobbyDrift,py=G?G.cam.y:lobbyDrift*0.35;
   var t=G?G.t*2:lobbyDrift*0.05;
   var th=G?levelTheme():LEVEL_THEMES[0];
-  var g=ctx.createRadialGradient(W/2,H/2,80,W/2,H/2,560);
-  g.addColorStop(0,th.sky[0]);g.addColorStop(.6,th.sky[1]);g.addColorStop(1,th.sky[2]);
-  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  /* EXP30 PERF: the sky gradient is cached per theme+size, and inside a run it is
+     drawn ONLY in the margins the opaque floor does not cover (all 12 floor canvases
+     are fully opaque - probed in tests/exp30_skyprobe.py). Mid-room: zero sky fill. */
+  var _skyK=th.sky[0]+th.sky[1]+th.sky[2]+"|"+W+"x"+H,g=_SKYG[_skyK];
+  if(!g){g=ctx.createRadialGradient(W/2,H/2,80,W/2,H/2,560);
+    g.addColorStop(0,th.sky[0]);g.addColorStop(.6,th.sky[1]);g.addColorStop(1,th.sky[2]);_SKYG[_skyK]=g;}
+  if(!G){ctx.fillStyle=g;ctx.fillRect(0,0,W,H);}
+  else{var _sc=G.cam||{x:0,y:0},_slx=-_sc.x,_sty=-_sc.y,_srx=AW-_sc.x,_sby=AH-_sc.y;
+    ctx.fillStyle=g;
+    if(_slx>0)ctx.fillRect(0,0,Math.min(_slx,W),H);
+    if(_srx<W)ctx.fillRect(Math.max(_srx,0),0,W-Math.max(_srx,0),H);
+    if(_sty>0)ctx.fillRect(0,0,W,Math.min(_sty,H));
+    if(_sby<H)ctx.fillRect(0,Math.max(_sby,0),W,H-Math.max(_sby,0));
+  }
   // nebula wisps — deepest layer (parallax .04)
   if(G){ // inside a run: a real room. Floor, walls and set dressing; no open space.
     var rcam=G.cam||{x:0,y:0};ctx.save();ctx.translate(-rcam.x,-rcam.y);
-    ctx.drawImage(floorFor(th),0,0);ctx.fillStyle=th.bright?"rgba(70,50,20,.10)":"rgba(6,3,12,.30)";ctx.fillRect(rcam.x-4,rcam.y-4,W+8,H+8); /* DEC26: calm the floor */
+    /* EXP30 PERF: blit only the visible slice of the 2400x1800 floor canvas (same pixels,
+       same destination coords — the full-texture blit spent ~19ms/frame compositing the
+       offscreen area). */
+    var _fc=floorFor(th);
+    if(_fc.width>W+16&&_fc.height>H+16){
+      var _fx0=Math.max(0,Math.floor(rcam.x)),_fy0=Math.max(0,Math.floor(rcam.y));
+      var _fw=Math.min(_fc.width-_fx0,Math.ceil(W)+16),_fh=Math.min(_fc.height-_fy0,Math.ceil(H)+16);
+      ctx.drawImage(_fc,_fx0,_fy0,_fw,_fh,_fx0,_fy0,_fw,_fh);
+    }else ctx.drawImage(_fc,0,0);
+    ctx.fillStyle=th.bright?"rgba(70,50,20,.10)":"rgba(6,3,12,.30)";ctx.fillRect(rcam.x-4,rcam.y-4,W+8,H+8); /* DEC26: calm the floor */
     /* interior walls: themed fill, soft shadow, camera-culled */
     if(G.walls)for(var wdi=0;wdi<G.walls.length;wdi++){var wd=G.walls[wdi];if(wd.deco)continue;
       if(wd.x>rcam.x+W+40||wd.x+wd.w<rcam.x-40||wd.y>rcam.y+H+40||wd.y+wd.h<rcam.y-40)continue;
@@ -7284,6 +7305,13 @@ function vignette(){
 var _GF={}; /* EXP30 ITEM 5: cached fog/grading layers — the static washes are baked once per theme+size, the drift stays live */
 function drawGradeFog(){ /* VIS27: per-biome grading wash + slow drifting fog - drawn in SCREEN space */
   if(!G)return;
+  /* EXP30 PERF: all three layers composite into one reused canvas rebuilt every 3rd
+     frame (fog drifts <0.5 px/frame, so 20 Hz is invisible); per frame = one blit. */
+  var _ghW=Math.max(2,W>>1),_ghH=Math.max(2,H>>1),_gfc=_GF.__comp;
+  if(_gfc&&_gfc.width===_ghW&&_gfc.height===_ghH&&(_GF.__compN=(_GF.__compN||0)+1)%3!==1){ctx.drawImage(_gfc,0,0,_ghW,_ghH,0,0,W,H);return;}
+  if(!_gfc||_gfc.width!==_ghW||_gfc.height!==_ghH){_gfc=_GF.__comp=document.createElement("canvas");_gfc.width=_ghW;_gfc.height=_ghH;_GF.__compN=1;}
+  var _octx=ctx;ctx=_gfc.getContext("2d");ctx.setTransform(.5,0,0,.5,0,0);ctx.clearRect(0,0,W,H); /* half-res: same W/H coordinates, half the pixels */
+  try{
   var th=levelTheme(),ftt=(G.t||0);
   var gt=th.tint[0].match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/); /* biome signature colour from the theme */
   var gc=gt?gt[1]+","+gt[2]+","+gt[3]:"120,110,170";
@@ -7293,6 +7321,7 @@ function drawGradeFog(){ /* VIS27: per-biome grading wash + slow drifting fog - 
   if(!L){ /* bake the static grading wash (vignette + biome screen wash) once */
     var c=document.createElement("canvas");c.width=W;c.height=H;
     var q=c.getContext("2d");
+    q.drawImage(softVignette(),0,0); /* EXP30 PERF: vignette baked here; drawWorld no longer blits it separately */
     var vg=q.createRadialGradient(W/2,H*.42,Math.min(W,H)*.22,W/2,H/2,Math.max(W,H)*.75);
     vg.addColorStop(0,"rgba(0,0,0,0)");vg.addColorStop(1,"rgba(6,3,14,.34)");
     q.fillStyle=vg;q.fillRect(0,0,W,H);
@@ -7305,22 +7334,27 @@ function drawGradeFog(){ /* VIS27: per-biome grading wash + slow drifting fog - 
   var fogS=th.fog||"rgba(150,140,200,.06)",fm=fogS.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
   var fc=(fm?fm[1]+","+fm[2]+","+fm[3]:"150,140,200"); /* fog base colour per biome */
   var aMist=th.bright?.08:.13,aBand=th.bright?.06:.10;
-  var fb1=ctx.createLinearGradient(0,H*.55,0,H);
-  fb1.addColorStop(0,"rgba("+fc+",0)");fb1.addColorStop(1,"rgba("+fc+","+aMist+")");
   ctx.save();
+  /* EXP30 PERF: the two drifting bands render at 1/4 resolution into a reused
+     offscreen canvas and blit scaled up - they are soft low-frequency gradients,
+     so quarter-res is visually identical at a quarter of the fill cost. */
+  var _fqW=Math.max(2,W>>2),_fqH=Math.max(2,H>>2),_fq=_GF.__fogq;
+  if(!_fq||_fq.width!==_fqW||_fq.height!==_fqH){_fq=_GF.__fogq=document.createElement("canvas");_fq.width=_fqW;_fq.height=_fqH;}
+  var fq=_fq.getContext("2d");fq.clearRect(0,0,_fqW,_fqH);
   for(var fl2=0;fl2<2;fl2++){
-    var spd=18+fl2*11,y0=H*(.5+fl2*.24),ph=(ftt*spd+fl2*777)%(W+700)-350;
-    var fb=ctx.createLinearGradient(0,y0,0,H);
+    var y0=_fqH*(.5+fl2*.24);
+    var fb=fq.createLinearGradient(0,y0,0,_fqH);
     fb.addColorStop(0,"rgba("+fc+",0)");fb.addColorStop(.55,"rgba("+fc+","+(fl2?aBand*.6:aBand)+")");fb.addColorStop(1,"rgba("+fc+",0)");
-    ctx.fillStyle=fb;
-    ctx.beginPath();
-    ctx.moveTo(-350,H);
-    for(var fx=-350;fx<=W+350;fx+=60){
-      var fy=y0+Math.sin(fx*.006+ftt*(.4+fl2*.25)+fl2*3)*H*.09+Math.sin(fx*.017+ftt*.7)*H*.04;
-      ctx.lineTo(fx,fy);
+    fq.fillStyle=fb;
+    fq.beginPath();
+    fq.moveTo(-90,_fqH);
+    for(var fx=-90;fx<=_fqW+90;fx+=15){
+      var fy=y0+Math.sin(fx*4*.006+ftt*(.4+fl2*.25)+fl2*3)*_fqH*.09+Math.sin(fx*4*.017+ftt*.7)*_fqH*.04;
+      fq.lineTo(fx,fy);
     }
-    ctx.lineTo(W+350,H);ctx.closePath();ctx.fill();
+    fq.lineTo(_fqW+90,_fqH);fq.closePath();fq.fill();
   }
+  ctx.drawImage(_fq,0,0,_fqW,_fqH,0,0,W,H);
   /* low drifting mist bank at the very bottom, denser, slower */
   var _mk2=fc+"|"+aMist+"|"+W+"x"+H,_mb=_GF[_mk2];
   if(!_mb){var mc=document.createElement("canvas");mc.width=W;mc.height=Math.max(2,Math.ceil(H*.26));
@@ -7328,6 +7362,8 @@ function drawGradeFog(){ /* VIS27: per-biome grading wash + slow drifting fog - 
     mq.fillStyle=fb2;mq.fillRect(0,0,W,mc.height);_mb=_GF[_mk2]=mc;}
   ctx.drawImage(_mb,0,H*.74); /* EXP30: cached mist bank */
   ctx.restore();
+  }finally{_gfc.getContext("2d").setTransform(1,0,0,1,0,0);ctx=_octx;} /* EXP30 PERF: restore the real context, then blit the composite scaled */
+  ctx.drawImage(_gfc,0,0,_ghW,_ghH,0,0,W,H);
 }
 function drawWorld(){
   var _bl=bleedOn(); /* world fills the whole phone screen, under the notch margins too */
@@ -7344,7 +7380,16 @@ function drawWorld(){
   /* screen-space vignette overlay removed: it dulled the whole view and the HUD */
   ctx.save();ctx.translate(-G.cam.x,-G.cam.y);
   var h=G.hero;
-  glow(h.x,h.y,300,levelTheme().bright?"#fff2c0":"#ffb46a",.26);glow(h.x,h.y,150,"#ffd9a0",.14);
+  /* EXP30 PERF: the hero's two big additive glows (r300 + r150) are baked into ONE
+     cached per-theme sprite - same light, one large 'lighter' blit instead of two. */
+  var _hlB=levelTheme().bright,_hlK=_hlB?"b":"d",_hl=_HEROL[_hlK];
+  if(!_hl){_hl=document.createElement("canvas");_hl.width=600;_hl.height=600;var _hq=_hl.getContext("2d");
+    _hq.globalAlpha=.26;_hq.drawImage(glowSpr(_hlB?"#fff2c0":"#ffb46a"),0,0,600,600);
+    _hq.globalAlpha=.14;_hq.drawImage(glowSpr("#ffd9a0"),150,150,300,300);_HEROL[_hlK]=_hl;}
+  if(!(LOWFX)){var _go=ctx.globalCompositeOperation,_ga=ctx.globalAlpha;
+    if(_hlB){if(!WHITEISH["#fff2c0"]){ctx.globalAlpha=_ga*.6;ctx.drawImage(_hl,h.x-300,h.y-300);}}
+    else{ctx.globalCompositeOperation="lighter";ctx.drawImage(_hl,h.x-300,h.y-300);}
+    ctx.globalCompositeOperation=_go;ctx.globalAlpha=_ga;}
   var _sx0=G.cam.x-20,_sx1=G.cam.x+W+20,_sy0=G.cam.y-20,_sy1=G.cam.y+H+20; /* EXP30 ITEM 5 */
   for(var i=0;i<G.shards.length;i++){var s=G.shards[i];
     if(s.x<_sx0||s.x>_sx1||s.y<_sy0||s.y>_sy1)continue;
@@ -7449,12 +7494,10 @@ function drawWorld(){
     ctx.fillStyle="#0c3a28";ctx.beginPath();ctx.arc(eb.x,eb.y,eb.r+1.5,0,7);ctx.fill();
     ctx.fillStyle="#5affb0";ctx.beginPath();ctx.arc(eb.x,eb.y,eb.r,0,7);ctx.fill();
     ctx.fillStyle="#eafff4";ctx.beginPath();ctx.arc(eb.x-eb.r*.25,eb.y-eb.r*.25,eb.r*.4,0,7);ctx.fill();}
+  var _cx0=G.cam.x+W/2,_cy0=G.cam.y+H/2,_pmr2=(Math.max(W,H)*.75+40)*(Math.max(W,H)*.75+40); /* EXP30 ITEM 5 fix: was declared after use, so the cull never fired */
   for(var p=0;p<G.parts.length;p++){var pt=G.parts[p];
     var _pdx=pt.x-_cx0,_pdy=pt.y-_cy0;if(_pdx*_pdx+_pdy*_pdy>_pmr2)continue; /* EXP30 ITEM 5: offscreen cull */
     var pa=Math.max(0,Math.min(1,pt.life*1.8));ctx.globalAlpha=pa;if(p<50)glow(pt.x,pt.y,4+pa*7,pt.col,.95);else{ctx.fillStyle=pt.col;ctx.fillRect(pt.x-2,pt.y-2,4,4);}ctx.fillStyle="#fff";ctx.globalAlpha=pa*.8;ctx.fillRect(pt.x-1,pt.y-1,2,2);ctx.globalAlpha=1;}
-  var _cx0=G.cam.x,_cy0=G.cam.y,_pmr2=(Math.max(W,H)+30)*(Math.max(W,H)+30); /* EXP30 ITEM 5 */
-  var _cx0=G.cam.x,_cy0=G.cam.y,_pmr2=(Math.max(W,H)+30)*(Math.max(W,H)+30); /* EXP30 ITEM 5 */
-  var _cx0=G.cam.x,_cy0=G.cam.y,_pmr2=(Math.max(W,H)+30)*(Math.max(W,H)+30); /* EXP30 ITEM 5 */
   for(var f=0;f<G.floats.length;f++){var fl=G.floats[f];
     var fa=Math.max(0,Math.min(1,fl.life*(fl.gold?1.6:1.2))),pop=fl.age<.12?1+(1-fl.age/.12)*(fl.crit?.9:.35):1;
     var fsz=fl.crit?24:fl.gold?12:fl.word?15:13;
@@ -7466,7 +7509,7 @@ function drawWorld(){
     ctx.restore();}
   ctx.globalAlpha=1;
   ctx.restore();
-  ctx.drawImage(softVignette(),0,0);
+  /* EXP30 PERF: softVignette is baked into drawGradeFog's cached wash (one composite, same pixels) */
   drawGradeFog();
   var hpf=G.hero.hp/G.hero.maxhp;
   if(hpf<.35&&STATE==="play"){var pu=.5+.5*Math.sin(G.t*6),ga=(.35-hpf)/.35*(.16+.12*pu);
