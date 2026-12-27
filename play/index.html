@@ -364,7 +364,7 @@ var RARS=[{n:"COMMON",c:"#8a8fa3"},{n:"RARE",c:"#4aa3ff"},{n:"EPIC",c:"#a76bff"}
 /* Shop order: rarity from lowest to highest, then price within each rarity. */
 SKINS.sort(function(a,b){var ga=a.goldOnly?1:0,gb=b.goldOnly?1:0;if(ga!==gb)return ga-gb;if(ga)return a.cost-b.cost;return (a.gem||0)-(b.gem||0)||a.cost-b.cost;}); /* V28: free first, then by the gem price on the card, gold-only skins last by gold price */
 var INV_MAX=32,GEM_STACK_MAX=99; /* bag slots; identical gems stack up to 99 per slot */
-var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"],shards:0,perm:{},startedPrep:false,klass:"ranged",ach:{},achReady:{},levelBest:0,depthBest:0,goldEarned:0,fusedMade:0,uniqSeen:0,uniqNames:{},mq:{step:0,have:0,done:false},sq:[],qGold:0}; /* accept29 fix: quest keys must exist in the default save BEFORE saveLoad's copy loop or persisted quest state is dropped */
+var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"],shards:0,perm:{},startedPrep:false,klass:"ranged",ach:{},achReady:{},levelBest:0,depthBest:0,goldEarned:0,fusedMade:0,uniqSeen:0,uniqNames:{},mq:{step:0,have:0,done:false},sq:[],qGold:0,sqA:null}; /* accept29 fix: quest keys must exist in the default save BEFORE saveLoad's copy loop or persisted quest state is dropped */
 function saveLoad(){
   try{var s=localStorage.getItem(SAVE_KEY);if(s){var p=JSON.parse(s);if(p&&typeof p==="object"){for(var k in SAVE){if(p[k]!==undefined)SAVE[k]=p[k];}}}}
   catch(e){}
@@ -382,6 +382,11 @@ function saveLoad(){
   /* EXP29 PHASE 1: THE FALLING WORD questline + side quests (save-persisted) */
   if(!SAVE.mq||typeof SAVE.mq!=="object")SAVE.mq={step:0,have:0,done:false};
   if(!Array.isArray(SAVE.sq))SAVE.sq=[]; /* completed side quest ids */
+  /* EXP30 ITEM 4: active side-quest step survives a reload */
+  if(!SAVE.sqA||typeof SAVE.sqA!=="object")SAVE.sqA=null;
+  else if(typeof SAVE.sqA.id==="string"&&typeof SAVE.sqA.have==="number"){
+    if(SAVE.sq.indexOf(SAVE.sqA.id)>=0||!sqById(SAVE.sqA.id))SAVE.sqA=null;
+  }else SAVE.sqA=null;
   if(typeof SAVE.qGold!=="number")SAVE.qGold=0;
   achCheckAll(); /* sweep the save: anything already earned gets its reward once */
 }
@@ -414,7 +419,12 @@ var SIDEQ=[
  {id:"staticEars",npc:"tobble",g:4,n:"Static Ears",kind:"depth",n2:4,txt:"Reach depth 4 alive.",rw:{gold:200}},
  {id:"lastRound",npc:"isolde",g:5,n:"Her Last Round",kind:"boss",n2:1,txt:"Clear the Static Warden.",rw:{gold:400,item:2}},
  {id:"choirP",npc:"vess",g:1,n:"Choir Practice",kind:"kill",n2:40,txt:"Still 40 voices across any gates.",rw:{xpScroll:2}},
- {id:"frost",npc:"carto",g:9,n:"Frost Fingers",kind:"collect",n2:3,txt:"Collect 3 Frozen Relics.",rw:{token:1}}
+ {id:"frost",npc:"carto",g:9,n:"Frost Fingers",kind:"collect",n2:3,txt:"Collect 3 Frozen Relics.",rw:{token:1}},
+ /* EXP30 ITEM 2: Act II side quests from the outpost NPCs (rarity/rewards follow the gate curve). */
+ {id:"inkHunt",npc:"nib",g:10,n:"Unfinished Sentences",kind:"kill",n2:40,txt:"Still 40 ink-things across any Act II gate.",rw:{gold:900,xpScroll:2}},
+ {id:"shardRun",npc:"umbra",g:10,n:"Light-Bent Verses",kind:"collect",n2:6,txt:"Collect 6 Verse Shards in the Inkfall.",rw:{gold:1200,item:2}},
+ {id:"marginWatch",npc:"marg",g:11,n:"Hold the Margin",kind:"kill",n2:15,txt:"Slay 15 foes at gate 11 with the Inkborn.",rw:{gold:1600,pot:2}},
+ {id:"finalPage",npc:"fin",g:12,n:"The Final Page",kind:"collect",n2:5,txt:"Gather 5 Verse Shards after the Endline kneels.",rw:{gold:2400,item:3}}
 ];
 var TOKEN_ITEMS={ /* collect tokens vs relic tokens */
  verseShard:{n:"Verse Shard",col:"#b8a8ff"},drownedPhial:{n:"Drowned Phial",col:"#5cffcf"},
@@ -467,23 +477,23 @@ function xpScrollGive(sz){ /* small/medium XP scrolls inside the tuned curve */
   var amt=Math.round(xpNeed(G.hero.level)*(sz>=2?0.22:0.12));
   G.hero.xp+=amt;addXP(0);floatText(G.hero.x,G.hero.y-84,"+"+amt+" XP","#a78bfa");
 }
-function sqAccept(id){var q=sqById(id);if(!q||sqDone(id)||G.sqActive===id)return;G.sqActive=id;G.sqHave=0;questToast("Quest accepted: "+q.n);}
+function sqAccept(id){var q=sqById(id);if(!q||sqDone(id)||G.sqActive===id)return;G.sqActive=id;G.sqHave=0;SAVE.sqA={id:id,have:0};saveWrite();questToast("Quest accepted: "+q.n);} /* EXP30: persists */
 function sqProgress(kind,amt){
   if(!G||!G.sqActive)return false;
   var q=sqById(G.sqActive);if(!q||sqDone(G.sqActive))return false;
   var ok=false;
-  if(q.kind==="kill"&&kind==="kill"&&(q.id==="choirP"||G.act<=3))ok=true;
+  if(q.kind==="kill"&&kind==="kill"&&(q.id==="choirP"||G.act<=3||q.g>=10))ok=true; /* EXP30: Act II kill quests count at their gates and deeper */
   else if(q.kind==="killElite"&&kind==="killElite")ok=true;
-  else if(q.kind==="collect"&&kind==="collectToken"&&G.collectKind===collectTokenFor({g:q.g}))ok=true;
+  else if(q.kind==="collect"&&kind==="collectToken"&&G.collectKind===((q.g>=10)?"verseShard":collectTokenFor({g:q.g})))ok=true; /* EXP30: Act II collects are Verse Shards */
   else if(q.kind==="depth"&&kind==="depth")ok=true;
   else if(q.kind==="boss"&&kind==="boss"&&G.act<=q.g)ok=true;
   if(!ok)return false;
-  G.sqHave+=amt;
+  G.sqHave+=amt;SAVE.sqA={id:q.id,have:G.sqHave};saveWrite(); /* EXP30 ITEM 4: checkpoint the active step */
   if(G.sqHave>=q.n2)sqComplete(q);
   return true;
 }
 function sqComplete(q){
-  SAVE.sq.push(q.id);G.sqActive=null;
+  SAVE.sq.push(q.id);G.sqActive=null;SAVE.sqA=null; /* EXP30: persisted step cleared */SAVE.sqA=null; /* EXP30: persisted step cleared */SAVE.sqA=null; /* EXP30: persisted step cleared */
   var r=q.rw||{};
   if(r.gold){SAVE.gold+=r.gold;SAVE.qGold+=r.gold;}
   if(r.xpScroll)xpScrollGive(r.xpScroll);
@@ -509,9 +519,11 @@ function maybeDropToken(){
   if(!tk)return;
   var q=null; /* side quests override for their token */
   if(G.sqActive){var sq=sqById(G.sqActive);if(sq&&sq.kind==="collect")q=sq;}
-  if(q)tk=collectTokenFor({g:q.g});
-  var tkc=(TOKEN_ITEMS[tk]&&TOKEN_ITEMS[tk].col)||'#ffd700';
-  G.loot.push({token:tk,slot:'token',col:tkc,tierIdx:0,tierName:'Token',x:clamp(G.hero.x+rand(-60,60),60,AW-60),y:clamp(G.hero.y+rand(-60,60),60,AH-60),r:10,t:0});
+  if(q)tk=(q.g>=10)?"verseShard":collectTokenFor({g:q.g}); /* EXP30 */
+  if(!tk||!TOKEN_ITEMS[tk])return; /* EXP30 BUG A: never drop an unknown token */
+  var tkc=TOKEN_ITEMS[tk].col||'#ffd700';
+  G.loot.push({token:tk,slot:'token',col:tkc,tierIdx:0,tierName:'Token',name:TOKEN_ITEMS[tk].n, /* EXP30 BUG A: real name on the drop */
+    x:clamp(G.hero.x+rand(-60,60),60,AW-60),y:clamp(G.hero.y+rand(-60,60),60,AH-60),r:10,t:0});
 }
 function expqDepth(){if(G){mqProgress("depth",1);sqProgress("depth",1);}}
 function expqBoss(act){
@@ -588,7 +600,7 @@ function questLogTap(p){
   if(QLOG.sel>=0){
     var dy2=y+hh-108;
     if(hitBtn(x+w-230,dy2+44,100,38,p)){ /* abandon side quest */
-      if(G&&G.sqActive){questToast("Quest abandoned","#ff9aa8");G.sqActive=null;}
+      if(G&&G.sqActive){questToast("Quest abandoned","#ff9aa8");G.sqActive=null;SAVE.sqA=null;saveWrite();} /* EXP30 */
       QLOG.sel=-1;return true;}
     if(hitBtn(x+w-118,dy2+44,100,38,p)){QLOG.sel=-1;return true;}
   }
@@ -641,7 +653,17 @@ var NPCS={
  isolde:{n:"Warden Isolde",g:5,prop:"sword",line:"One last round for the Static. Fell it, and I rest.",
    quest:"lastRound"},
  carto:{n:"The Silent Cartographer",g:9,prop:"quill",line:"... (he writes in the air: THREE RELICS, COLD ONES)",
-   quest:"frost",act2:true}
+   quest:"frost",act2:true},
+ /* EXP30 ITEM 1: Act II outpost folk — named vector villagers at the gates 10-12 outposts
+    (Inkfall / Unsun / Margins). Same tap-to-talk + quest-marker system as Act I. */
+ nib:{n:"Nib the Scribe",g:10,prop:"quill",line:"Every drop of ink is somebody's unfinished sentence. Still 40 of them for me.",
+   quest:"inkHunt"},
+ umbra:{n:"Umbra the Lampkeeper",g:10,prop:"bottle",line:"The Unsun's light bends words. Bring me 6 Verse Shards bent straight.",
+   quest:"shardRun"},
+ marg:{n:"Marginalia",g:11,prop:"note",line:"Fifteen husks press at our margin. Push them back past the edge of the page.",
+   quest:"marginWatch"},
+ fin:{n:"Fin the Binder",g:12,prop:"hammer",line:"When the Endline falls, its blanks scatter. Gather 5 Verse Shards from the wreck.",
+   quest:"finalPage"}
 };
 function npcListForGate(act){
   var o=[];
@@ -937,6 +959,9 @@ function saveCheckpoint(){
   LSEL=0;saveWrite();
 }
 function prepareGate(n){
+  /* EXP30 BUG C: wipe stale transient FX from the previous gate so no
+     old ring/slash/bolt/chain curve can survive into the new gate's first frames. */
+  if(G){G.fx=[];G.trail=[];G.floats=[];G.parts=[];G.bullets=[];G.eBullets=[];G.shards=[];G.corpses=[];G.hitStop=0;}
   G.act=n;G.killTarget=60+n*12;G.storyIdx=n-1;
   rollLayout();rollHazards();rollModifiers();
   G.banner="GATE "+n+" — "+levelTheme().name.toUpperCase();G.bannerT=3;
@@ -1333,6 +1358,7 @@ function rollModifiers(){
    can subtract exactly what the start granted — nothing ever reaches the save or a later run. */
 function applyStartGate(n){
   prepareGate(n);
+  sqRestoreRun(); /* EXP30 ITEM 4 */
   if(n>=maxGate()&&n>1){
     var boons=(n-1)*3;
     for(var i=0;i<boons;i++){var c=UPGRADES[Math.floor(Math.random()*UPGRADES.length)];applyBoon(c);}
@@ -1340,12 +1366,22 @@ function applyStartGate(n){
     G.pendingLevels=0;recomputeHero();G.hero.hp=G.hero.maxhp;
   }
 }
+function sqRestoreRun(){ /* EXP30 ITEM 4: resume an accepted side quest after a reload */
+  G.sqActive=null;G.sqHave=0;
+  if(SAVE.sqA&&sqById(SAVE.sqA.id)&&SAVE.sq.indexOf(SAVE.sqA.id)<0){
+    var q=sqById(SAVE.sqA.id);
+    if(q.g<=(G.act||1)){G.sqActive=SAVE.sqA.id;G.sqHave=Math.min(SAVE.sqA.have||0,q.n2);}
+  }
+}
+
+
 function loadCheckpoint(){
   var r=SAVE.run,h=G.hero;
   /* SAVE MIGRATION (Dec 18): a run saved before the XP rework still carries the old, huge
      xpNext. Always recompute it from the level so an existing saved run uses the new curve. */
   h.base=r.base;h.level=r.level;h.xpNext=xpNeed(r.level);h.xp=Math.max(0,Math.min(r.xp||0,h.xpNext-1));h.proj=r.proj;h.pierce=r.pierce;h.ms=r.ms;
   G.pendingLevels=0;prepareGate(r.act);recomputeHero();h.hp=h.maxhp;
+  sqRestoreRun(); /* EXP30 ITEM 4 */
 }
 function skinById(id){for(var i=0;i<SKINS.length;i++)if(SKINS[i].id===id)return SKINS[i];return SKINS[0];}
 /* ---------- XP CURVE (Dec 18): the old 34*1.45^(L-1) reached 2.8 BILLION XP by level 50
@@ -1377,8 +1413,8 @@ var TIERS=[
   {name:"Legendary",col:"#ffd700",w:3,mult:6.5,gold:300,sock:[1,2,3]}
 ];
 var SLOTS=["weapon","helm","chest","boots","ring","amulet"];
-var SLOT_LABEL={weapon:"WEAPON",helm:"HELM",chest:"CHEST",boots:"BOOTS",ring:"RING",amulet:"AMULET"};
-var SLOT_ICON={weapon:"⚔",helm:"⛑",chest:"⛨",boots:"⬢",ring:"◎",amulet:"✦"};
+var SLOT_LABEL={weapon:"WEAPON",helm:"HELM",chest:"CHEST",boots:"BOOTS",ring:"RING",amulet:"AMULET",token:"TOKEN",gem:"GEM"};
+var SLOT_ICON={weapon:"⚔",helm:"⛑",chest:"⛨",boots:"⬢",ring:"◎",amulet:"✦",token:"❋",gem:"❖"};
 var ITEM_NAMES={
   weapon:["Wraith Blade","Ember Edge","Soulreaver","Dawnfang","Voidbrand","Riftspike","Ashen Fang","Gravehowl","Sunsteel Sword","Duskblade"],
   helm:["Choir Visor","Warden Casque","Halo Circlet","Abyss Helm","Aurum Crown","Thorn Coif"],
@@ -1601,6 +1637,7 @@ function cloneItem(it){
 /* Bag: items and gems live in SAVE.inv. The worn pieces live only in SAVE.gear. */
 function invAdd(it){
   var c=cloneItem(it);
+  if(typeof c.name!=="string"||!c.name)c.name=(c.slot==="gem"?((GEM_GRADE&&GEM_GRADE[c.grade])||"")+" Gem":(c.tierName||"Mystery Item")); /* EXP30 BUG A guard: no unnamed item ever reaches the bag */
   if(c.slot==="gem"){ /* same gem + grade stacks in one bag slot, up to GEM_STACK_MAX */
     var amt=c.n||1;
     for(var si=0;si<SAVE.inv.length&&amt>0;si++){var s0=SAVE.inv[si];
@@ -1799,6 +1836,7 @@ function recomputeHero(){
 /* Walk-over pickup: everything goes to the bag. The player chooses what to wear (Bag I / Character C). */
 function pickupLoot(it){
   var h=G.hero;
+  if(it.token||it.slot==="token"){expqTokenPickup(it);return;} /* EXP30 BUG A: quest tokens count for quests, never enter the bag */
   if(it.slot==="gem"){SFX.pickup();invAdd(it);floatText(h.x,h.y-44,"Gem → BAG (socket it in CHARACTER, C)","#b8a8d8");return;}
   SFX.pickup();
   var cur=SAVE.gear[it.slot];
@@ -1928,9 +1966,33 @@ function musScale(){ /* per-gate scale tables (plan 3.2) */
    6:{bpm:60,root:131,sc:[0,2,4,6,7,9,11],wave:"sine",pad:1},              /* C lydian, serene */
    7:{bpm:58,root:156,sc:[0,2,3,5,7,8,10],wave:"sine",pad:3},              /* Eb aeolian, glassy */
    8:{bpm:54,root:98,sc:[0,1,3,5,7,8,10],wave:"triangle",pad:2},           /* G phrygian, sour */
-   9:{bpm:66,root:117,sc:[0,1,3,5,6,8,10],wave:"sine",pad:4}                /* Bb locrian, alien */
+   9:{bpm:66,root:117,sc:[0,1,3,5,6,8,10],wave:"sine",pad:4},               /* Bb locrian, alien */
+   10:{bpm:64,root:123,sc:[0,3,5,7,10],wave:"sine",pad:2},                   /* B minor pentatonic, inkfall */
+   11:{bpm:59,root:138,sc:[0,2,3,5,7,8,10],wave:"triangle",pad:3},           /* C# aeolian, unsun */
+   12:{bpm:72,root:110,sc:[0,2,3,5,7,8,10],wave:"sawtooth",pad:1}            /* A aeolian, THE ENDLINE */
   };
-  return T[Math.min(9,Math.max(1,g))]||T[1];
+  /* EXP30 BUG D: real lead phrases — 4x8 beats (A A B A), scale degrees, null=rest. */
+  var MEL={
+   1:[[0,2,3,null,2,0,null,null],[3,5,7,null,8,7,5,null],[0,2,3,null,2,0,null,null],[7,8,7,5,3,2,0,null]],
+   2:[[0,null,2,3,5,null,3,null],[5,null,7,8,7,null,5,3],[0,null,2,3,5,null,3,null],[8,7,5,3,5,2,0,null]],
+   3:[[4,3,2,1,0,null,1,null],[2,3,4,null,6,4,3,null],[4,3,2,1,0,null,1,null],[7,6,4,3,2,1,0,null]],
+   4:[[0,1,2,3,4,5,6,7],[7,6,5,4,3,2,1,0],[0,1,2,3,4,5,6,7],[3,4,5,6,7,6,5,3]],
+   5:[[0,0,3,0,4,0,3,null],[0,0,3,0,4,3,0,null],[2,2,4,2,6,2,4,null],[4,3,2,1,0,1,2,null]],
+   6:[[0,2,4,null,6,4,2,null],[5,6,7,null,6,4,2,null],[0,2,4,null,6,7,9,null],[6,5,4,2,0,2,4,null]],
+   7:[[0,null,3,null,5,null,3,null],[5,null,7,8,7,null,5,null],[0,null,3,null,5,null,3,null],[10,8,7,5,3,5,0,null]],
+   8:[[0,1,0,null,3,1,0,null],[5,3,5,null,7,5,3,null],[0,1,0,null,3,1,0,null],[8,7,5,3,1,3,0,null]],
+   9:[[0,3,5,6,null,5,3,null],[5,6,8,10,null,8,6,null],[0,3,5,6,null,5,3,null],[10,8,6,5,3,5,0,null]],
+   10:[[0,2,3,null,2,0,null,null],[3,5,7,null,7,5,3,null],[0,2,3,null,2,0,null,null],[7,10,7,5,3,2,0,null]],
+   11:[[0,2,3,null,2,0,null,null],[3,5,7,8,7,5,3,null],[0,2,3,null,2,0,null,null],[8,7,5,3,2,3,0,null]],
+   12:[[0,null,3,0,5,3,null,null],[0,null,3,0,7,5,3,null],[0,null,3,0,5,3,null,null],[10,7,5,3,0,3,5,null]]
+  };
+  var gi=Math.min(12,Math.max(1,g));
+  var E=T[gi]||T[1];
+  E.mel=MEL[gi]||MEL[1];
+  /* EXP30 BUG D: chord bed — a two-note dyad that moves every 2 beats (i iv v6 VI feel). */
+  var CHD=[[0,2,3,5],[5,0,3,2],[0,2,5,3],[3,5,2,0]];
+  E.chd=CHD[gi%4];
+  return E;
 }
 function musNote(f,dur,wave,vol,bus){
   var a=AC;if(!a||sfxMuted())return;
@@ -1963,15 +2025,24 @@ function musTick(dt){ /* called from the frame loop: schedules notes on the beat
   if(G.bossSpawned&&!G.bossDefeated&&MUS.beat%4===0)musNote(50,beatLen*3.6,"sine",0.10);
   /* combat layer: soft 16th hat while foes near */
   if(MUS.combat&&MUS.beat%1===0)musNote(6000+rand(0,800),0.02,"square",0.012);
-  /* main voice: seeded pick from the scale */
-  var n=sc[Math.floor(hash1(MUS.bar*7.3+MUS.beat*1.7)*sc.length)%sc.length];
-  var oct=(hash1(MUS.bar*3.1+MUS.beat*5.9)<0.3)?2:1;
-  var f=root*Math.pow(2,n/12)*oct;
-  /* gate 5 climbs: pitch rises every 8 bars */
-  if(T.cimb)f*=Math.pow(2,Math.floor(MUS.bar/8)/12);
-  /* gate 3 false-bright: every 4th bar drops a semitone */
-  if(T.dip&&(MUS.bar%4===3))f*=Math.pow(2,-1/12);
-  musNote(f,beatLen*(T.pad?2.2:1.1),T.wave,T.pad?0.05:0.055);
+  /* EXP30 BUG D: phrase-driven lead instead of a random per-beat pick —
+     A A B A over 4 phrases of 8 beats; octave lift on the B phrase for shape. */
+  var phr=Math.floor(MUS.beat/8)%4,seq=T.mel[(MUS.beat%8===0&&phr===3)?0:phr];
+  var deg=seq[MUS.beat%8];
+  if(deg!==null){
+    var f=root*Math.pow(2,sc[deg%sc.length]/12)*((phr===1)?2:1);
+    /* gate 5 climbs: pitch rises every 8 bars */
+    if(T.cimb)f*=Math.pow(2,Math.floor(MUS.bar/8)/12);
+    /* gate 3 false-bright: every 4th bar drops a semitone */
+    if(T.dip&&(MUS.bar%4===3))f*=Math.pow(2,-1/12);
+    musNote(f,beatLen*(T.pad?1.8:1.05),T.wave,0.055);
+  }
+  /* gentle chord movement: a low dyad every 2 beats */
+  if(MUS.beat%2===0){var cd=T.chd[Math.floor(MUS.beat/2)%4];
+    var cf=root*Math.pow(2,sc[cd]/12);
+    musNote(cf/2,beatLen*2.4,"sine",0.03);
+    musNote(cf/2*Math.pow(2,sc[(cd+2)%sc.length]/12),beatLen*2.4,"sine",0.024);
+  }
   /* pad types: slow detuned bed every bar start */
   if(T.pad&&MUS.beat===0){
     musNote(root/2,beatLen*7,"sine",0.035);
@@ -2015,6 +2086,81 @@ var SFX={
   deny:function(){tone(160,0.15,"square",0.06,-60);},
   level:function(){tone(523,0.12,"sine",0.07);setTimeout(function(){tone(659,0.12,"sine",0.07);},100);setTimeout(function(){tone(784,0.18,"sine",0.07);},200);},
   boss:function(){tone(98,0.5,"sawtooth",0.08,-40);setTimeout(function(){tone(78,0.6,"sawtooth",0.07,-30);},320);},
+  /* EXP30 ITEM 3: THE ENDLINE's own generated roar. A deep sawtooth pitch dive layered with a
+     slow sub-drone and a noisy formant flutter. ph===1 is the spawn/phase-1 roar; ph===2 is the
+     harsher phase-2 transition variant: higher entry, faster flutter, extra grit layer. */
+  bossRoar:function(ph){
+    if(!AC)return;
+    var t0=AC.currentTime,harsh=(ph===2),f0=harsh?200:150,f1=harsh?42:34,dur=harsh?1.5:1.2,vol=harsh?0.16:0.13;
+    try{
+      var o=AC.createOscillator(),g=AC.createGain();
+      o.type="sawtooth";o.frequency.setValueAtTime(f0,t0);o.frequency.exponentialRampToValueAtTime(f1,t0+dur*.9);
+      g.gain.setValueAtTime(vol,t0);g.gain.exponentialRampToValueAtTime(.001,t0+dur);
+      o.connect(g);g.connect(AC.destination);o.start(t0);o.stop(t0+dur);
+      var s=AC.createOscillator(),sg=AC.createGain(); /* slow sub-drone under the dive */
+      s.type="sine";s.frequency.setValueAtTime(harsh?58:46,t0);s.frequency.linearRampToValueAtTime(harsh?38:30,t0+dur);
+      sg.gain.setValueAtTime(vol*.8,t0);sg.gain.exponentialRampToValueAtTime(.001,t0+dur);
+      s.connect(sg);sg.connect(AC.destination);s.start(t0);s.stop(t0+dur);
+      var fl=AC.createOscillator(),flg=AC.createGain(),flgn=AC.createGain(); /* flutter: tremolo on the dive */
+      fl.type="square";fl.frequency.value=harsh?17:11;flgn.gain.value=vol*.5;
+      fl.connect(flgn);flgn.connect(flg.gain);flg.gain.value=1;
+      o.connect(flg);flg.connect(AC.destination);fl.start(t0);fl.stop(t0+dur);
+      if(harsh){var g2=AC.createOscillator(),g2g=AC.createGain(); /* extra grit: detuned raspy upper */
+        g2.type="square";g2.frequency.setValueAtTime(310,t0);g2.frequency.exponentialRampToValueAtTime(96,t0+dur*.8);
+        g2g.gain.setValueAtTime(vol*.35,t0);g2g.gain.exponentialRampToValueAtTime(.001,t0+dur*.8);
+        g2.connect(g2g);g2g.connect(AC.destination);g2.start(t0);g2.stop(t0+dur);}
+    }catch(e){}
+  },
+  /* EXP30 ITEM 3: THE ENDLINE's own generated roar. A deep sawtooth pitch dive layered with a
+     slow sub-drone and a noisy formant flutter. ph===1 is the spawn/phase-1 roar; ph===2 is the
+     harsher phase-2 transition variant: higher entry, faster flutter, extra grit layer. */
+  bossRoar:function(ph){
+    if(!AC)return;
+    var t0=AC.currentTime,harsh=(ph===2),f0=harsh?200:150,f1=harsh?42:34,dur=harsh?1.5:1.2,vol=harsh?0.16:0.13;
+    try{
+      var o=AC.createOscillator(),g=AC.createGain();
+      o.type="sawtooth";o.frequency.setValueAtTime(f0,t0);o.frequency.exponentialRampToValueAtTime(f1,t0+dur*.9);
+      g.gain.setValueAtTime(vol,t0);g.gain.exponentialRampToValueAtTime(.001,t0+dur);
+      o.connect(g);g.connect(AC.destination);o.start(t0);o.stop(t0+dur);
+      var s=AC.createOscillator(),sg=AC.createGain(); /* slow sub-drone under the dive */
+      s.type="sine";s.frequency.setValueAtTime(harsh?58:46,t0);s.frequency.linearRampToValueAtTime(harsh?38:30,t0+dur);
+      sg.gain.setValueAtTime(vol*.8,t0);sg.gain.exponentialRampToValueAtTime(.001,t0+dur);
+      s.connect(sg);sg.connect(AC.destination);s.start(t0);s.stop(t0+dur);
+      var fl=AC.createOscillator(),flg=AC.createGain(),flgn=AC.createGain(); /* flutter: tremolo on the dive */
+      fl.type="square";fl.frequency.value=harsh?17:11;flgn.gain.value=vol*.5;
+      fl.connect(flgn);flgn.connect(flg.gain);flg.gain.value=1;
+      o.connect(flg);flg.connect(AC.destination);fl.start(t0);fl.stop(t0+dur);
+      if(harsh){var g2=AC.createOscillator(),g2g=AC.createGain(); /* extra grit: detuned raspy upper */
+        g2.type="square";g2.frequency.setValueAtTime(310,t0);g2.frequency.exponentialRampToValueAtTime(96,t0+dur*.8);
+        g2g.gain.setValueAtTime(vol*.35,t0);g2g.gain.exponentialRampToValueAtTime(.001,t0+dur*.8);
+        g2.connect(g2g);g2g.connect(AC.destination);g2.start(t0);g2.stop(t0+dur);}
+    }catch(e){}
+  },
+  /* EXP30 ITEM 3: THE ENDLINE's own generated roar. A deep sawtooth pitch dive layered with a
+     slow sub-drone and a noisy formant flutter. ph===1 is the spawn/phase-1 roar; ph===2 is the
+     harsher phase-2 transition variant: higher entry, faster flutter, extra grit layer. */
+  bossRoar:function(ph){
+    if(!AC)return;
+    var t0=AC.currentTime,harsh=(ph===2),f0=harsh?200:150,f1=harsh?42:34,dur=harsh?1.5:1.2,vol=harsh?0.16:0.13;
+    try{
+      var o=AC.createOscillator(),g=AC.createGain();
+      o.type="sawtooth";o.frequency.setValueAtTime(f0,t0);o.frequency.exponentialRampToValueAtTime(f1,t0+dur*.9);
+      g.gain.setValueAtTime(vol,t0);g.gain.exponentialRampToValueAtTime(.001,t0+dur);
+      o.connect(g);g.connect(AC.destination);o.start(t0);o.stop(t0+dur);
+      var s=AC.createOscillator(),sg=AC.createGain(); /* slow sub-drone under the dive */
+      s.type="sine";s.frequency.setValueAtTime(harsh?58:46,t0);s.frequency.linearRampToValueAtTime(harsh?38:30,t0+dur);
+      sg.gain.setValueAtTime(vol*.8,t0);sg.gain.exponentialRampToValueAtTime(.001,t0+dur);
+      s.connect(sg);sg.connect(AC.destination);s.start(t0);s.stop(t0+dur);
+      var fl=AC.createOscillator(),flg=AC.createGain(),flgn=AC.createGain(); /* flutter: tremolo on the dive */
+      fl.type="square";fl.frequency.value=harsh?17:11;flgn.gain.value=vol*.5;
+      fl.connect(flgn);flgn.connect(flg.gain);flg.gain.value=1;
+      o.connect(flg);flg.connect(AC.destination);fl.start(t0);fl.stop(t0+dur);
+      if(harsh){var g2=AC.createOscillator(),g2g=AC.createGain(); /* extra grit: detuned raspy upper */
+        g2.type="square";g2.frequency.setValueAtTime(310,t0);g2.frequency.exponentialRampToValueAtTime(96,t0+dur*.8);
+        g2g.gain.setValueAtTime(vol*.35,t0);g2g.gain.exponentialRampToValueAtTime(.001,t0+dur*.8);
+        g2.connect(g2g);g2g.connect(AC.destination);g2.start(t0);g2.stop(t0+dur);}
+    }catch(e){}
+  },
   pickup:function(){if(!sfxGate("pickup",40))return;tone(1100,0.06,"triangle",0.03,120);},
   death:function(){tone(300,0.5,"sawtooth",0.08,-200);setTimeout(function(){tone(150,0.7,"sawtooth",0.07,-110);},260);setTimeout(function(){tone(75,0.9,"sine",0.08,-45);},560);},
   /* EXP29: quest + UI sounds (plan 3.3): tick on taps, chimes on accept/complete */
@@ -2085,6 +2231,9 @@ function newGame(){sanitizeLoadout(); /* BATCH 4 FIX: pick the loadout of the ch
   G.potCharge=2+Math.round(perm("potions")); /* DEC26: every run starts with 2 potions; the upgrade track adds more */
   if(perm("purse")>0&&!G.purseGiven){G.goldRun+=100*perm("purse");G.purseGiven=true;}
   startArrival(); /* BATCH 2 (item 2): every gate opens with the angel descent */
+  /* EXP30 ITEM 4: a brand-new run never resumes an old side step; the LSEL===0
+     resume branch below calls loadCheckpoint() which needs sqA, so guard it. */
+  if(!(LSEL===0&&SAVE.run&&SAVE.run.act))SAVE.sqA=null;
   questInit(); /* fresh run: chain starts at step 1 (prepareGate/loadCheckpoint also reset it) */
   G.banner=levelTheme().name.toUpperCase();G.bannerT=3;
   if(SAVE.chron<1){SAVE.chron=1;saveWrite();STATE="story";G.storyIdx=0;}
@@ -2661,8 +2810,11 @@ function drawPotionBtn(){
   }
 }
 function drawFx(){
+  var _cx=G.cam?G.cam.x:0,_cy=G.cam?G.cam.y:0,_mr=Math.max(W,H); /* EXP30 ITEM 5: offscreen cull */
   for(var i=0;i<G.fx.length;i++){var f=G.fx[i],k=f.t/f.life;
-    ctx.save();ctx.globalAlpha=1-k;
+  var _fdx=f.x-_cx,_fdy=f.y-_cy;
+  if(_fdx*_fdx+_fdy*_fdy>((_mr+f.r)*(_mr+f.r)))continue;
+  ctx.save();ctx.globalAlpha=1-k;
     if(f.k==="ring"){ctx.strokeStyle=f.col;ctx.lineWidth=6*(1-k)+1;ctx.beginPath();ctx.arc(f.x,f.y,f.r*(.2+.8*k),0,7);ctx.stroke();
       ctx.fillStyle=f.col;ctx.globalAlpha=(1-k)*.14;ctx.fill();}
     else if(f.k==="bolt"){ctx.strokeStyle="#fff";ctx.shadowColor=f.col;ctx.shadowBlur=14;ctx.lineWidth=4;ctx.beginPath();
@@ -2900,7 +3052,7 @@ var BOSS_STYLES=[
   {name:"The Endline",   col:"#0a0a0a",trim:"#ffffff",shape:"endline", atk:"endline",desc:"Armored serif-figure, quill-lance"}
 ];
 function spawnBoss(){
-  G.bossSpawned=true;SFX.boss();
+  G.bossSpawned=true;SFX.bossRoar(G.act===12?1:0); /* EXP30: unique roar for THE ENDLINE */
   G.bossIntro=1.0; /* BATCH 5 (S1): entrance flourish — expanding rings, a shock, shake */
   G.shake=Math.max(G.shake||0,10);
   if(perm("revival")>0)G.reviveLeft+=perm("revival"); /* BATCH 2 item 4: Second Advent */
@@ -2965,7 +3117,7 @@ function bossAttack(e,h,d,a,dt){
     e.ang+=dt*0.4;
     var ph2=e.hp<e.maxhp*0.55; /* phase 2 at 55% (plan 4.2) */
     if(!e.kneel&&ph2&&!e.p2){ /* transition: kneel 2s, safe window, arena inverts */
-      e.p2=1;e.kneel=2.0;e.atkT=3.2;SFX.boss();
+      e.p2=1;e.kneel=2.0;e.atkT=3.2;SFX.bossRoar(2); /* EXP30: harsher phase-2 roar */
       return false;
     }
     if(e.kneel>0){e.kneel-=dt;return false;}
@@ -7129,19 +7281,26 @@ function vignette(){
   g.fillStyle=tg;g.fillRect(0,0,W,150);
   VIG=c;return c;
 }
+var _GF={}; /* EXP30 ITEM 5: cached fog/grading layers — the static washes are baked once per theme+size, the drift stays live */
 function drawGradeFog(){ /* VIS27: per-biome grading wash + slow drifting fog - drawn in SCREEN space */
   if(!G)return;
   var th=levelTheme(),ftt=(G.t||0);
   var gt=th.tint[0].match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/); /* biome signature colour from the theme */
   var gc=gt?gt[1]+","+gt[2]+","+gt[3]:"120,110,170";
-  /* colour grading: soft multiply-darken corners, then a luminous screen-blend wash of the biome colour */
-  var vg=ctx.createRadialGradient(W/2,H*.42,Math.min(W,H)*.22,W/2,H/2,Math.max(W,H)*.75);
-  vg.addColorStop(0,"rgba(0,0,0,0)");vg.addColorStop(1,"rgba(6,3,14,.34)");
-  ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
-  ctx.save();ctx.globalCompositeOperation="screen";
   var wa=th.bright?.05:.10;
-  ctx.fillStyle="rgba("+gc+","+wa+")";ctx.fillRect(0,0,W,H);
-  ctx.restore();
+  var _gk=th.name+"|"+gc+"|"+W+"x"+H;
+  var L=_GF[_gk];
+  if(!L){ /* bake the static grading wash (vignette + biome screen wash) once */
+    var c=document.createElement("canvas");c.width=W;c.height=H;
+    var q=c.getContext("2d");
+    var vg=q.createRadialGradient(W/2,H*.42,Math.min(W,H)*.22,W/2,H/2,Math.max(W,H)*.75);
+    vg.addColorStop(0,"rgba(0,0,0,0)");vg.addColorStop(1,"rgba(6,3,14,.34)");
+    q.fillStyle=vg;q.fillRect(0,0,W,H);
+    q.globalCompositeOperation="screen";q.fillStyle="rgba("+gc+","+wa+")";q.fillRect(0,0,W,H);
+    q.globalCompositeOperation="source-over";
+    L=_GF[_gk]=c;
+  }
+  ctx.drawImage(L,0,0); /* EXP30: blit instead of 2 gradients + 2 full-screen fills */
   /* drifting fog: two wide soft bands sliding at different speeds + a low mist bank */
   var fogS=th.fog||"rgba(150,140,200,.06)",fm=fogS.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
   var fc=(fm?fm[1]+","+fm[2]+","+fm[3]:"150,140,200"); /* fog base colour per biome */
@@ -7163,7 +7322,11 @@ function drawGradeFog(){ /* VIS27: per-biome grading wash + slow drifting fog - 
     ctx.lineTo(W+350,H);ctx.closePath();ctx.fill();
   }
   /* low drifting mist bank at the very bottom, denser, slower */
-  var fb2=ctx.createLinearGradient(0,H*.74,0,H);fb2.addColorStop(0,"rgba("+fc+",0)");fb2.addColorStop(1,"rgba("+fc+","+aMist+")");ctx.fillStyle=fb2;ctx.fillRect(0,H*.74,W,H*.26);
+  var _mk2=fc+"|"+aMist+"|"+W+"x"+H,_mb=_GF[_mk2];
+  if(!_mb){var mc=document.createElement("canvas");mc.width=W;mc.height=Math.max(2,Math.ceil(H*.26));
+    var mq=mc.getContext("2d");var fb2=mq.createLinearGradient(0,0,0,mc.height);fb2.addColorStop(0,"rgba("+fc+",0)");fb2.addColorStop(1,"rgba("+fc+","+aMist+")");
+    mq.fillStyle=fb2;mq.fillRect(0,0,W,mc.height);_mb=_GF[_mk2]=mc;}
+  ctx.drawImage(_mb,0,H*.74); /* EXP30: cached mist bank */
   ctx.restore();
 }
 function drawWorld(){
@@ -7182,11 +7345,14 @@ function drawWorld(){
   ctx.save();ctx.translate(-G.cam.x,-G.cam.y);
   var h=G.hero;
   glow(h.x,h.y,300,levelTheme().bright?"#fff2c0":"#ffb46a",.26);glow(h.x,h.y,150,"#ffd9a0",.14);
+  var _sx0=G.cam.x-20,_sx1=G.cam.x+W+20,_sy0=G.cam.y-20,_sy1=G.cam.y+H+20; /* EXP30 ITEM 5 */
   for(var i=0;i<G.shards.length;i++){var s=G.shards[i];
+    if(s.x<_sx0||s.x>_sx1||s.y<_sy0||s.y>_sy1)continue;
     glow(s.x,s.y,16,"#a78bfa",.8);
     ctx.fillStyle="#a78bfa";ctx.beginPath();ctx.arc(s.x,s.y,4+Math.sin(s.t*6)*1,0,7);ctx.fill();
     ctx.fillStyle="#e9d5ff";ctx.beginPath();ctx.arc(s.x,s.y,2,0,7);ctx.fill();}
   for(var j=0;j<G.gems.length;j++){var g=G.gems[j];
+    if(g.x<_sx0||g.x>_sx1||g.y<_sy0||g.y>_sy1)continue; /* EXP30 ITEM 5 */
     drawGemBeacon(g.x,g.y,(g.x*.013+g.y*.007),"#5ad2ff",.55);
     glow(g.x,g.y,20,"#5ad2ff",.7);
     ctx.fillStyle="#5ad2ff";ctx.save();ctx.translate(g.x,g.y);ctx.rotate(Math.PI/4);ctx.fillRect(-6,-6,12,12);ctx.fillStyle="rgba(255,255,255,.55)";ctx.fillRect(-6,-6,12,4);ctx.restore();}
@@ -7221,6 +7387,7 @@ function drawWorld(){
       LBL.push({x:it.x,w:lw,y0:ty-lh+4,y1:ty+4});
     }
     if(it.slot==="gem"){ctx.fillStyle=it.col;ctx.fillText("◆ GEM",it.x,it.y-50);}
+    else if(it.token){ctx.fillStyle=it.col;ctx.font="bold 11px Nunito, 'Trebuchet MS', sans-serif";ctx.fillText("◆ "+(it.name||(TOKEN_ITEMS[it.token]&&TOKEN_ITEMS[it.token].n)||"Token"),it.x,ty);} /* EXP30 BUG A */
     else if(it.better){ctx.fillStyle="#7aff9a";ctx.fillText("▲ UPGRADE",it.x,ty+Math.sin(it.t*4)*2);}
     else{ctx.fillStyle="#b8a8d8";ctx.fillText("→ BAG",it.x,ty);}
     if(stg>0){ctx.strokeStyle="rgba(255,255,255,.25)";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(it.x,it.y-30);ctx.lineTo(it.x,ty+4);ctx.stroke();}
@@ -7251,7 +7418,9 @@ function drawWorld(){
   drawDecorFront();
   drawFx();
   drawShips();
+  var _bx0=G.cam.x-40,_bx1=G.cam.x+W+40,_by0=G.cam.y-40,_by1=G.cam.y+H+40; /* EXP30 ITEM 5 */
   for(var b=0;b<G.bullets.length;b++){var bl=G.bullets[b];
+    if(bl.x<_bx0||bl.x>_bx1||bl.y<_by0||bl.y>_by1)continue;
     var bc=dtCol(bl.dType),bgc=dtIs(bl.dType)==="physical"?"#4c1d95":"rgba(30,12,60,.9)"; /* B2: typed bolts wear their colour */
     ctx.save();ctx.globalCompositeOperation="lighter";ctx.lineCap="round";
     ctx.strokeStyle=hexA(bc,.55);ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(bl.x-bl.vx*.045,bl.y-bl.vy*.045);ctx.lineTo(bl.x,bl.y);ctx.stroke();
@@ -7263,6 +7432,7 @@ function drawWorld(){
     ctx.fillStyle=bc;ctx.beginPath();ctx.arc(bl.x,bl.y,4.6,0,7);ctx.fill();
     ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(bl.x,bl.y,2.6,0,7);ctx.fill();}
   for(var q=0;q<G.eBullets.length;q++){var eb=G.eBullets[q];
+    if(eb.x<_bx0||eb.x>_bx1||eb.y<_by0||eb.y>_by1)continue; /* EXP30 ITEM 5 */
     /* BATCH 3 (B3): feathers draw as small quills; all enemy shots get a saturated
        dark rim + bright core so they read on pale floors. */
     var ecol=eb.feather?"#ff4d6a":"#5affb0", ebg=eb.feather?"#3a0d1a":"#0c3a28";
@@ -7279,7 +7449,12 @@ function drawWorld(){
     ctx.fillStyle="#0c3a28";ctx.beginPath();ctx.arc(eb.x,eb.y,eb.r+1.5,0,7);ctx.fill();
     ctx.fillStyle="#5affb0";ctx.beginPath();ctx.arc(eb.x,eb.y,eb.r,0,7);ctx.fill();
     ctx.fillStyle="#eafff4";ctx.beginPath();ctx.arc(eb.x-eb.r*.25,eb.y-eb.r*.25,eb.r*.4,0,7);ctx.fill();}
-  for(var p=0;p<G.parts.length;p++){var pt=G.parts[p];var pa=Math.max(0,Math.min(1,pt.life*1.8));ctx.globalAlpha=pa;if(p<50)glow(pt.x,pt.y,4+pa*7,pt.col,.95);else{ctx.fillStyle=pt.col;ctx.fillRect(pt.x-2,pt.y-2,4,4);}ctx.fillStyle="#fff";ctx.globalAlpha=pa*.8;ctx.fillRect(pt.x-1,pt.y-1,2,2);ctx.globalAlpha=1;}
+  for(var p=0;p<G.parts.length;p++){var pt=G.parts[p];
+    var _pdx=pt.x-_cx0,_pdy=pt.y-_cy0;if(_pdx*_pdx+_pdy*_pdy>_pmr2)continue; /* EXP30 ITEM 5: offscreen cull */
+    var pa=Math.max(0,Math.min(1,pt.life*1.8));ctx.globalAlpha=pa;if(p<50)glow(pt.x,pt.y,4+pa*7,pt.col,.95);else{ctx.fillStyle=pt.col;ctx.fillRect(pt.x-2,pt.y-2,4,4);}ctx.fillStyle="#fff";ctx.globalAlpha=pa*.8;ctx.fillRect(pt.x-1,pt.y-1,2,2);ctx.globalAlpha=1;}
+  var _cx0=G.cam.x,_cy0=G.cam.y,_pmr2=(Math.max(W,H)+30)*(Math.max(W,H)+30); /* EXP30 ITEM 5 */
+  var _cx0=G.cam.x,_cy0=G.cam.y,_pmr2=(Math.max(W,H)+30)*(Math.max(W,H)+30); /* EXP30 ITEM 5 */
+  var _cx0=G.cam.x,_cy0=G.cam.y,_pmr2=(Math.max(W,H)+30)*(Math.max(W,H)+30); /* EXP30 ITEM 5 */
   for(var f=0;f<G.floats.length;f++){var fl=G.floats[f];
     var fa=Math.max(0,Math.min(1,fl.life*(fl.gold?1.6:1.2))),pop=fl.age<.12?1+(1-fl.age/.12)*(fl.crit?.9:.35):1;
     var fsz=fl.crit?24:fl.gold?12:fl.word?15:13;
@@ -8928,6 +9103,9 @@ function charGearSel(){return CHAR.sel&&SAVE.gear[CHAR.sel]?SAVE.gear[CHAR.sel]:
    source each — draw, tap and the overlap test all read these, so the counter can never
    drift onto a button again. */
 function charPrepBtnRects(){return [{x:W-16-230,y:8,w:230,h:TH()},{x:W-16-470,y:8,w:230,h:TH()},{x:16,y:8,w:230,h:TH()}];}
+function charPrepBarPortRects(){ /* EXP30 BUG B: one row, no overlap with the bag list or each other */
+  var gap=60,cw=120,cx=(W-cw*2-gap)/2;
+  return {craft:{x:cx,y:H-92,w:cw,h:44},cont:{x:cx+cw+gap,y:H-92,w:cw+120,h:44}};}
 function charBagCounterRect(txt){
   ctx.font=UF(12,true);
   var w=ctx.measureText(txt).width;
@@ -9426,8 +9604,10 @@ function drawChar(){
   }
   /* selected slot detail OR bag */
   if(CHAR.sel&&SAVE.gear[CHAR.sel])drawCharDetail();else drawCharBag();
-  bigBtn(W/2-140,H-70,280,50,CHAR.from==="prep"?"CONTINUE \u2192 GATE "+((G?G.act:1)+1)+"   [C]":"\u2190 BACK  (C)",CHAR.from==="prep");
-  if(CHAR.from==="prep")bigBtn(W-292,H-84,120,44,"\u2692 CRAFT"); /* BATCH 2: the bench door on desktop PREP */
+  if(CHAR.from==="prep"){var PBp=charPrepBarPortRects(); /* EXP30 BUG B */
+    bigBtn(PBp.craft.x,PBp.craft.y,PBp.craft.w,PBp.craft.h,"\u2692 CRAFT");
+    bigBtn(PBp.cont.x,PBp.cont.y,PBp.cont.w,PBp.cont.h,"CONTINUE \u2192 GATE "+((G?G.act:1)+1)+"   [C]",true);}
+  else bigBtn(W/2-140,H-70,280,50,"\u2190 BACK  (C)",false);
   if(CHAR.toast&&CHAR.toast.t>0){CHAR.toast.t-=1/60;ctx.globalAlpha=Math.min(1,CHAR.toast.t);
     textPlate(W/2-200,H-130,400,40);ctx.fillStyle="#ffd700";ctx.font="bold 15px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";
     ctx.fillText(CHAR.toast.txt,W/2,H-104);ctx.globalAlpha=1;}
@@ -9514,8 +9694,10 @@ function fitText(s,maxW){ /* trim with an ellipsis until it fits maxW px in the 
 function trunc(s,n){return s.length>n?s.slice(0,n-1)+"…":s;}
 function handleCharTap(p){
   if(LAND){handleCharTapLand(p);return;}
-  if(hitBtn(W/2-140,H-70,280,50,p)){closeChar();return;}
-  if(CHAR.from==="prep"&&hitBtn(W-292,H-84,120,44,p)){openCraft("prep");return;} /* BATCH 2: the bench door on the PREP screen */
+  if(CHAR.from==="prep"){var PBp=charPrepBarPortRects(); /* EXP30 BUG B */
+    if(hitBtn(PBp.craft.x,PBp.craft.y,PBp.craft.w,PBp.craft.h,p)){openCraft("prep");return;}
+    if(hitBtn(PBp.cont.x,PBp.cont.y,PBp.cont.w,PBp.cont.h,p)){closeChar();return;}}
+  else if(hitBtn(W/2-140,H-70,280,50,p)){closeChar();return;}
   for(var k in CHAR_SLOT_POS){var sp=CHAR_SLOT_POS[k];
     if(hitBtn(sp.x,sp.y,CHAR_SB,CHAR_SB,p)){
       if(CHAR.sel===k)CHAR.sel=null;else CHAR.sel=k;
