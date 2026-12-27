@@ -4322,7 +4322,7 @@ function drawWorldEdge(th,rcam){
  function drawBackground(){var _b=BLEEDING?null:bleedOn();drawBackgroundRaw();bleedOff(_b);}
  function drawBackgroundRaw(){
   /* Q28-MENU: painted cathedral backdrop behind every out-of-run menu (lobby, shop, help…). */
-  if(!G&&Q28_MENU_OK&&Q28_MENU.width){
+  if(false){ /* DEC26 REVERT: painted cathedral menu backdrop off — the Commander wants the original celestial sky */
     var _mbl=Math.max(W/Q28_MENU.width,H/Q28_MENU.height);
     ctx.drawImage(Q28_MENU,(W-Q28_MENU.width*_mbl)/2,(H-Q28_MENU.height*_mbl)/2,Q28_MENU.width*_mbl,Q28_MENU.height*_mbl);
     var _vg=ctx.createLinearGradient(0,0,0,H);_vg.addColorStop(0,"rgba(12,6,28,.30)");_vg.addColorStop(.55,"rgba(10,5,22,.42)");_vg.addColorStop(1,"rgba(4,2,10,.62)");
@@ -4580,6 +4580,7 @@ var ROBEGRAD={}; /* B7A: per-skin cached robe gradient (no per-frame allocation)
    is the default class skin; falls back to 0 so the vector angel still renders for
    special skins, previews and while the images load. */
 function paintHeroFrame(tt,moving,step,swp){
+  return 0; /* DEC26 REVERT: painted generic hero sprites off — the hero stays the ORIGINAL vector angel (renderAngel), in-game too. */
   var h=G.hero; if(!h)return 0; /* Q28FIX */
   var s=skinById(SAVE.equipped);
   if(!s||s.order||s.gem>0||s.ring)return 0; /* special skins keep their vector art */
