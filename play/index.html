@@ -1333,7 +1333,8 @@ function saveCheckpoint(){
      checkpoint is written, so it can never leak into the save or a later run. */
   var base=JSON.parse(JSON.stringify(h.base)),lvl=h.level,proj=h.proj,pierce=h.pierce,ms=h.ms,sb=G.startBonus;
   if(sb&&sb.b0&&sb.b1){
-    for(var k in sb.b1)base[k]=sb.b0[k]+(base[k]-sb.b1[k]);
+    for(var k in sb.b1)base[k]=(sb.b0[k]||0)+((base[k]||0)-(sb.b1[k]||0)); /* DEC27 P0: tolerant of a stat missing from an older base */
+    if(!(base.proj>=1))base.proj=1;
     lvl=Math.max(1,lvl-sb.levels);
     proj=Math.max(1,sb.p0[0]+(proj-sb.p1[0]));pierce=Math.max(0,sb.p0[1]+(pierce-sb.p1[1]));ms=Math.min(.9,sb.p0[2]+(ms-sb.p1[2]));
   }
@@ -1343,7 +1344,8 @@ function saveCheckpoint(){
 function prepareGate(n){
   /* EXP30 BUG C: wipe stale transient FX from the previous gate so no
      old ring/slash/bolt/chain curve can survive into the new gate's first frames. */
-  if(G){G.fx=[];G.trail=[];G.floats=[];G.parts=[];G.bullets=[];G.eBullets=[];G.shards=[];G.corpses=[];G.hitStop=0;}
+  if(G){G.fx=[];G.trail=[];G.floats=[];G.parts=[];G.bullets=[];G.eBullets=[];G.shards=[];G.corpses=[];G.hitStop=0;
+    G.astBursts=[];G.inkPools=[];if(G.hero)G.hero.inkSlow=0;} /* DEC27 P0: a pending Asterisk burst or ink pool stays in the gate it was made in */
   G.act=n;G.killTarget=60+n*12;G.storyIdx=n-1;
   rollLayout();rollHazards();rollModifiers();
   G.banner="GATE "+n+" — "+levelTheme().name.toUpperCase();G.bannerT=3;
@@ -2558,7 +2560,7 @@ function newGame(){sanitizeLoadout(); /* BATCH 4 FIX: pick the loadout of the ch
     hero:{x:ACX,y:ACY,r:16,hp:100,maxhp:100,speed:235,level:1,xp:0,xpNext:xpNeed(1),
       dmg:14,rate:2.6,proj:1,ms:.9,pierce:0,magnet:70,armor:0,regen:0,crit:.05,
       cd:0,ifr:0,dashT:0,dashCd:0,hurtT:0,face:0,walkT:0,weapon:null,armorItem:null,klass:klassNow(),
-      base:{dmg:14,rate:2.6,crit:.05,maxhp:100,armor:0,regen:0,speed:235,magnet:70}},
+      base:{dmg:14,rate:2.6,crit:.05,maxhp:100,armor:0,regen:0,speed:235,magnet:70,proj:1}}, /* DEC27 P0: proj lives in base; old saves without it read as 1 */
     enemies:[],bullets:[],eBullets:[],shards:[],gems:[],loot:[],parts:[],floats:[],
     spawnT:0,spawnAcc:0,bossSpawned:false,bossDefeated:false,goldRun:0,gemRun:0,kills:0,corpses:[],
     descent:null,portal:null,startedPrep:false,potCharge:0,potCd:0,shardPend:0,purseGiven:false,
@@ -3942,8 +3944,9 @@ function autoLevelBump(){
 function applyBoon(c){
   var h=G.hero,b=h.base;
   /* boons change BASE stats; gear is layered on top by recomputeHero */
-  var snap={dmg:h.dmg,rate:h.rate,crit:h.crit,maxhp:h.maxhp,armor:h.armor,regen:h.regen,speed:h.speed,magnet:h.magnet};
+  var snap={dmg:h.dmg,rate:h.rate,crit:h.crit,maxhp:h.maxhp,armor:h.armor,regen:h.regen,speed:h.speed,magnet:h.magnet,proj:h.proj};
   c.apply(h);
+  if(h.proj!==snap.proj)b.proj=(b.proj||1)+(h.proj-snap.proj); /* DEC27 P0: Split Halo. recomputeHero rebuilds proj from base, so the gain has to live in base */
   b.dmg+=h.dmg-snap.dmg;b.rate+=h.rate-snap.rate;b.crit+=h.crit-snap.crit;b.maxhp+=h.maxhp-snap.maxhp;
   b.armor+=h.armor-snap.armor;b.regen+=h.regen-snap.regen;b.speed+=h.speed-snap.speed;b.magnet+=h.magnet-snap.magnet;
   recomputeHero();
@@ -4376,12 +4379,13 @@ function update(dt){
 
   updateDescent(dt); /* BATCH 2: the arrival timer runs even while movement is held */
   /* EXP29: inkborn pools slow the hero and age out */
-  if(G.inkPools){
+  if(G.inkPools){var _inInk=false;
     for(var ip=G.inkPools.length-1;ip>=0;ip--){var pl=G.inkPools[ip];pl.t+=dt;
       if(pl.t>pl.life){G.inkPools.splice(ip,1);continue;}
       var pdx=h.x-pl.x,pdy=h.y-pl.y;
-      if(pdx*pdx+pdy*pdy<pl.r*pl.r)h.inkSlow=0.45; else if(h.inkSlow===0.45)h.inkSlow=0;
+      if(pdx*pdx+pdy*pdy<pl.r*pl.r)_inInk=true;
     }
+    h.inkSlow=_inInk?0.45:0; /* DEC27 P0: decided after every pool is checked, so an expired or distant pool can no longer leave the slow on */
   }
   /* --- movement (touch joystick primary, WASD secondary) --- */
   var mx=0,my=0;
@@ -8464,10 +8468,11 @@ function drawHUD(){
     ctx.fillStyle="#ffd700";ctx.fillRect(bx0,bossY,bw0*b.hp/b.maxhp,bh0);
     ctx.fillStyle="#fff";if(LAND){ctx.font=UF(10.5,true);ctx.shadowColor="#000";ctx.shadowBlur=4;}else ctx.font="bold 12px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";ctx.fillText((b.bname||"RIFT WARDEN").toUpperCase(),bx0+bw0/2,bossY+(LAND?21:11));ctx.shadowBlur=0;}}
   /* FIX: banner only during live play — it used to bleed into the LEVEL UP / PAUSED overlays and collide with their text */
-  if(G.bannerT>.7&&STATE==="play"&&!(LAND&&/^(GATE \d+ \u2014 )?(THE )?(SEVERED CHOIR|DROWNED VERSE|GILDED LIE|STATIC|ENDLESS STAIR|SOURCE)$/.test(G.banner.replace(/^GATE \d+ \u2014 /,"")))){ctx.globalAlpha=Math.max(0,Math.min(1,(G.bannerT-.7)*1.4));
-    if(LAND){ctx.font=UF(15,true);var bw2=ctx.measureText(G.banner).width+60,by2=64;
-      rrect(W/2-bw2/2,by2,bw2,48,24);ctx.fillStyle="rgba(12,8,26,.85)";ctx.fill();ctx.strokeStyle="rgba(255,215,0,.55)";ctx.lineWidth=2;rrect(W/2-bw2/2,by2,bw2,48,24);ctx.stroke();
-      ctx.fillStyle="#ffd700";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(G.banner,W/2,by2+25);ctx.textBaseline="alphabetic";}
+  if(G.bannerT>.7&&STATE==="play"&&!(LAND&&bannerIsGateTitle())){ctx.globalAlpha=Math.max(0,Math.min(1,(G.bannerT-.7)*1.4));
+    if(LAND){var bgw=landWideGap(),bmx=(bgw.x0+bgw.x1)/2,bmw=bgw.x1-bgw.x0-60;fitFontMin(G.banner,15,true,bmw,9.5); /* DEC27 ITEM 1 */
+      var bw2=Math.min(bmw,ctx.measureText(G.banner).width)+60,by2=bgw.y;
+      rrect(bmx-bw2/2,by2,bw2,48,24);ctx.fillStyle="rgba(12,8,26,.85)";ctx.fill();ctx.strokeStyle="rgba(255,215,0,.55)";ctx.lineWidth=2;rrect(bmx-bw2/2,by2,bw2,48,24);ctx.stroke();
+      ctx.fillStyle="#ffd700";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(G.banner,bmx,by2+25,bmw);ctx.textBaseline="alphabetic";}
     else{ctx.font="bold 30px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";
      var bw=ctx.measureText(G.banner).width+60;
      ctx.fillStyle="rgba(8,5,16,.78)";ctx.fillRect(W/2-bw/2,H/2-212,bw,46);ctx.strokeStyle="rgba(255,215,0,.5)";ctx.lineWidth=1;ctx.strokeRect(W/2-bw/2,H/2-212,bw,46);
@@ -10379,7 +10384,10 @@ function hudBox(x,y,w,h){rrect(x,y,w,h,14);ctx.fillStyle="rgba(12,8,26,.82)";ctx
 function landRightH(){var n=0;if(G.layoutName)n++;if(G.hazardName)n++;if(G.modName)n++;return 150+(n?n*32+8:0);}
 function landIcons(){var s=TH(),rx=W-HP_-310,py=HP_;
   return {pause:{x:rx-14-s,y:py,w:s,h:s},bag:{x:rx-14-s-14-s,y:py,w:s,h:s}};}
-function landGap(){var LI=landIcons();return {x0:HP_+340+16,x1:LI.bag.x-16};}
+function landGap(){var q=questBtnRect();return {x0:HP_+340+16,x1:q.x-16};} /* DEC27 ITEM 1: the Q button sits left of BAG, so the gap ends before Q */
+function landWideGap(){var LI=landIcons();return {x0:HP_+340+16,x1:W-HP_-310-16,y:HP_+Math.max(LI.bag.h,48)+8};} /* DEC27 ITEM 1: under the button row, between the side panels */
+function fitFontMin(txt,c,b,maxW,minC){ctx.font=UF(c,b);while(c>minC&&ctx.measureText(txt).width>maxW){c-=.5;ctx.font=UF(c,b);}return ctx.measureText(txt).width<=maxW;}
+function bannerIsGateTitle(){return String(G.banner||"").replace(/^GATE \d+ \u2014 /,"")===levelTheme().name.toUpperCase();} /* DEC27 ITEM 1: was a list of six old area names */
 function drawHUDLand(h){
   var P=HP_,LX=P+14,BW=312;
   ctx.save();ctx.shadowBlur=0;
@@ -10412,9 +10420,10 @@ function drawHUDLand(h){
   for(var i=0;i<gl.length;i++){fitFont(gl[i],10.5,false,310-36);ctx.fillText(gl[i],RR,P+166+i*32);}
   /* top centre: gate title pill, in the gap between the two panels */
   var gp=landGap(),title="GATE "+(G.act||1)+" \u2014 "+levelTheme().name.toUpperCase(),tw=gp.x1-gp.x0-36;
-  fitFont(title,11.5,true,tw);var pw=Math.min(tw,ctx.measureText(title).width)+36,pcx=(gp.x0+gp.x1)/2;
+  if(!fitFontMin(title,11.5,true,tw,9.5)){title=levelTheme().name.toUpperCase();fitFontMin(title,11.5,true,tw,9.5);} /* DEC27 ITEM 1 */
+  var pw=Math.min(tw,ctx.measureText(title).width)+36,pcx=(gp.x0+gp.x1)/2;
   rrect(pcx-pw/2,P,pw,46,23);ctx.fillStyle="rgba(12,8,26,.8)";ctx.fill();ctx.strokeStyle="rgba(255,215,0,.45)";ctx.lineWidth=1.5;rrect(pcx-pw/2,P,pw,46,23);ctx.stroke();
-  ctx.fillStyle="#ffe9a8";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(title,pcx,P+24);ctx.textBaseline="alphabetic";
+  ctx.fillStyle="#ffe9a8";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(title,pcx,P+24,tw);ctx.textBaseline="alphabetic";
   ctx.restore();
 }
 function drawQuestLand(){
