@@ -364,7 +364,7 @@ var RARS=[{n:"COMMON",c:"#8a8fa3"},{n:"RARE",c:"#4aa3ff"},{n:"EPIC",c:"#a76bff"}
 /* Shop order: rarity from lowest to highest, then price within each rarity. */
 SKINS.sort(function(a,b){var ga=a.goldOnly?1:0,gb=b.goldOnly?1:0;if(ga!==gb)return ga-gb;if(ga)return a.cost-b.cost;return (a.gem||0)-(b.gem||0)||a.cost-b.cost;}); /* V28: free first, then by the gem price on the card, gold-only skins last by gold price */
 var INV_MAX=32,GEM_STACK_MAX=99; /* bag slots; identical gems stack up to 99 per slot */
-var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"],shards:0,perm:{},startedPrep:false,klass:"ranged",ach:{},achReady:{},levelBest:0,depthBest:0,goldEarned:0,fusedMade:0,uniqSeen:0,uniqNames:{}}; /* BATCH 4 (A1): klass = "ranged" | "melee" */
+var SAVE={gold:0,gems:5,owned:["wraithlit"],equipped:"wraithlit",best:0,runs:0,kills:0,inv:[],equippedW:null,equippedA:null,gear:{},chron:0,gatesSealed:0,run:null,talents:{},mute:false,paid:[],loadout:["nova","aegis","storm"],shards:0,perm:{},startedPrep:false,klass:"ranged",ach:{},achReady:{},levelBest:0,depthBest:0,goldEarned:0,fusedMade:0,uniqSeen:0,uniqNames:{},mq:{step:0,have:0,done:false},sq:[],qGold:0}; /* accept29 fix: quest keys must exist in the default save BEFORE saveLoad's copy loop or persisted quest state is dropped */
 function saveLoad(){
   try{var s=localStorage.getItem(SAVE_KEY);if(s){var p=JSON.parse(s);if(p&&typeof p==="object"){for(var k in SAVE){if(p[k]!==undefined)SAVE[k]=p[k];}}}}
   catch(e){}
@@ -379,9 +379,438 @@ function saveLoad(){
   migrateGear();
   INV_MAX=bagsNow(); /* BATCH 2 item 4: Deep Pockets ranks widen the bag immediately */
   if(!SAVE.ach||typeof SAVE.ach!=="object")SAVE.ach={};if(!SAVE.achReady||typeof SAVE.achReady!=="object")SAVE.achReady={}; /* BATCH 3 (B7): achievements persist in the save */
+  /* EXP29 PHASE 1: THE FALLING WORD questline + side quests (save-persisted) */
+  if(!SAVE.mq||typeof SAVE.mq!=="object")SAVE.mq={step:0,have:0,done:false};
+  if(!Array.isArray(SAVE.sq))SAVE.sq=[]; /* completed side quest ids */
+  if(typeof SAVE.qGold!=="number")SAVE.qGold=0;
   achCheckAll(); /* sweep the save: anything already earned gets its reward once */
 }
 function saveWrite(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(SAVE));}catch(e){}}
+
+/* ============================================================
+   EXP29 PHASE 1 — QUEST SYSTEM: "The Falling Word" (12 steps,
+   gates 1-9) + 8 NPC side quests. Design: docs/EXPANSION_PLAN.md 1.1-1.4.
+   Vector art only. State persists in SAVE.mq / SAVE.sq / SAVE.qGold.
+   ============================================================ */
+var MAINQ=[
+ {g:1,n:"First Silence",kind:"kill",n2:15,txt:"The choir sings backwards. Silence 15 notes.",fin:"Vess nods. \"A verse, recovered.\"",rw:{gold:50,item:0}},
+ {g:1,n:"The Cracked Bell",kind:"boss",n2:1,txt:"The first Warden holds the bell's tongue.",fin:"The bell tolls once, true.",rw:{gold:100}},
+ {g:2,n:"Voices Under Water",kind:"collect",n2:3,txt:"Drowned carry Verse Shards.",fin:"Three shards hum in your hand.",rw:{xpScroll:1}},
+ {g:2,n:"What the Tide Kept",kind:"boss",n2:1,txt:"Fell the tide's Warden.",fin:"The tide releases its hold.",rw:{gold:150}},
+ {g:3,n:"Too Bright to Be True",kind:"killElite",n2:5,txt:"Gilded elites hoard the lie's light.",fin:"The gilding cracks.",rw:{item:1}},
+ {g:4,n:"Unlistenable",kind:"boss",n2:1,txt:"Clear the Static, then find Warden Isolde.",fin:"Static dies. Isolde waits.",rw:{item:2}},
+ {g:5,n:"Count the Steps",kind:"depth",n2:5,txt:"Reach depth 5 and outlive 3 elite packs.",fin:"The Stair is counted.",rw:{gold:500}},
+ {g:6,n:"Blind Light",kind:"boss",n2:1,txt:"The Source waits below all things.",fin:"The Source is hollow. It was always hollow.",rw:{item:3}},
+ {g:7,n:"Relics in the Ice",kind:"collect",n2:5,txt:"Frost elites keep frozen relics.",fin:"The reliquary warms.",rw:{token:1}},
+ {g:8,n:"What the Bog Swallowed",kind:"collect",n2:4,txt:"Bog things swallowed the verses.",fin:"The bog gives up its words.",rw:{item:2}},
+ {g:9,n:"The Last Green Thing",kind:"boss",n2:1,txt:"The Void Garden ends in a Warden.",fin:"The last green thing fades, content.",rw:{gold:2000}},
+ {g:9,n:"The Unwritten Page",kind:"talk",n2:1,txt:"The Silent Cartographer holds the last line.",fin:"He writes: \"The map ends where the sky was written.\"",rw:{unlock:10}}
+];
+var SIDEQ=[
+ {id:"oven",npc:"marta",g:1,n:"Oven Trouble",kind:"kill",n2:12,txt:"Kill 12 foes in gates 1-3.",rw:{gold:80,pot:2}},
+ {id:"phials",npc:"perrin",g:2,n:"Bottle Blues",kind:"collect",n2:5,txt:"Collect 5 Drowned Phials.",rw:{xpScroll:1}},
+ {id:"metal",npc:"bren",g:3,n:"Metal Hunger",kind:"killElite",n2:10,txt:"Bring down 10 elites anywhere.",rw:{gold:300}},
+ {id:"gild",npc:"hale",g:3,n:"Gilding Irony",kind:"collect",n2:3,txt:"Collect 3 Gilded Coins.",rw:{item:1}},
+ {id:"staticEars",npc:"tobble",g:4,n:"Static Ears",kind:"depth",n2:4,txt:"Reach depth 4 alive.",rw:{gold:200}},
+ {id:"lastRound",npc:"isolde",g:5,n:"Her Last Round",kind:"boss",n2:1,txt:"Clear the Static Warden.",rw:{gold:400,item:2}},
+ {id:"choirP",npc:"vess",g:1,n:"Choir Practice",kind:"kill",n2:40,txt:"Still 40 voices across any gates.",rw:{xpScroll:2}},
+ {id:"frost",npc:"carto",g:9,n:"Frost Fingers",kind:"collect",n2:3,txt:"Collect 3 Frozen Relics.",rw:{token:1}}
+];
+var TOKEN_ITEMS={ /* collect tokens vs relic tokens */
+ verseShard:{n:"Verse Shard",col:"#b8a8ff"},drownedPhial:{n:"Drowned Phial",col:"#5cffcf"},
+ gildedCoin:{n:"Gilded Coin",col:"#ffd24a"},frozenRelic:{n:"Frozen Relic",col:"#d8f0ff"}};
+function mqStep(){return MAINQ[Math.min(SAVE.mq.step,MAINQ.length-1)];}
+function sqById(id){for(var i=0;i<SIDEQ.length;i++)if(SIDEQ[i].id===id)return SIDEQ[i];return null;}
+function sqDone(id){return SAVE.sq.indexOf(id)>=0;}
+function questToast(msg,col){G.toasts=G.toasts||[];G.toasts.push({t:0,msg:msg,col:col||"#ffd700"});if(G.toasts.length>3)G.toasts.shift();}
+/* --- progress events --- */
+function mqGoalActive(){var m=mqStep();return !SAVE.mq.done&&SAVE.mq.step<MAINQ.length;}
+function mqProgress(kind,amt){ /* kind: kill|killElite|collectToken|boss|depth */
+  if(!G||!mqGoalActive())return false;
+  var m=mqStep(),ok=false;
+  if(m.kind==="kill"&&(kind==="kill")&&G.act<=m.g)ok=true;
+  else if(m.kind==="killElite"&&kind==="killElite"&&G.act<=m.g)ok=true;
+  else if(m.kind==="collect"&&kind==="collectToken"&&G.collectKind===collectTokenFor(m))ok=true;
+  else if(m.kind==="depth"&&kind==="depth")ok=true;
+  else if(m.kind==="boss"&&(kind==="boss")&&G.act<=m.g)ok=true;
+  else if(m.kind==="talk"&&kind==="talk")ok=true;
+  if(!ok)return false;
+  SAVE.mq.have+=amt;mqCheck();return true;
+}
+function collectTokenFor(m){ /* which token this main step wants */
+  if(m.g===2)return "verseShard";if(m.g===7)return "frozenRelic";if(m.g===8)return "verseShard";return null;}
+function mqCheck(){
+  if(!mqGoalActive())return;
+  var m=mqStep();
+  if(m.kind==="depth"){SAVE.mq.have=G.act; if(SAVE.mq.have>=m.n2 && !G.d5elite){G.d5elite=(G.act>=5)?3:0;} if(G.d5elite===3 && G.act>=5)SAVE.mq.have=m.n2; }
+  if(SAVE.mq.have>=m.n2)mqComplete(m);
+}
+function mqComplete(m){
+  SAVE.mq.step++;SAVE.mq.have=0;G.d5elite=0;
+  if(SAVE.mq.step>=MAINQ.length){SAVE.mq.done=true;}
+  mqReward(m);
+  saveWrite();
+}
+function mqReward(m){
+  var r=m.rw||{};
+  if(r.gold){SAVE.gold+=r.gold;SAVE.qGold+=r.gold;}
+  if(r.xpScroll)xpScrollGive(Math.min(2,r.xpScroll));
+  if(r.item&&G)dropLoot(G.hero.x+40,G.hero.y,Math.min(2,r.item-1));
+  if(r.token)SAVE.talRerolls=(SAVE.talRerolls||0)+1;
+  if(r.unlock){SAVE.chron=Math.max(SAVE.chron||1,r.unlock);G.act2hook=true;}
+  questToast("Quest complete: "+m.n+(r.gold?"  +"+r.gold+"g":""),"#ffd700");
+  SFX.questDone();
+  if(G)floatText(G.hero.x,G.hero.y-70,m.n.toUpperCase()+" COMPLETE","#ffd700");
+}
+function xpScrollGive(sz){ /* small/medium XP scrolls inside the tuned curve */
+  if(!G)return;
+  var amt=Math.round(xpNeed(G.hero.level)*(sz>=2?0.22:0.12));
+  G.hero.xp+=amt;addXP(0);floatText(G.hero.x,G.hero.y-84,"+"+amt+" XP","#a78bfa");
+}
+function sqAccept(id){var q=sqById(id);if(!q||sqDone(id)||G.sqActive===id)return;G.sqActive=id;G.sqHave=0;questToast("Quest accepted: "+q.n);}
+function sqProgress(kind,amt){
+  if(!G||!G.sqActive)return false;
+  var q=sqById(G.sqActive);if(!q||sqDone(G.sqActive))return false;
+  var ok=false;
+  if(q.kind==="kill"&&kind==="kill"&&(q.id==="choirP"||G.act<=3))ok=true;
+  else if(q.kind==="killElite"&&kind==="killElite")ok=true;
+  else if(q.kind==="collect"&&kind==="collectToken"&&G.collectKind===collectTokenFor({g:q.g}))ok=true;
+  else if(q.kind==="depth"&&kind==="depth")ok=true;
+  else if(q.kind==="boss"&&kind==="boss"&&G.act<=q.g)ok=true;
+  if(!ok)return false;
+  G.sqHave+=amt;
+  if(G.sqHave>=q.n2)sqComplete(q);
+  return true;
+}
+function sqComplete(q){
+  SAVE.sq.push(q.id);G.sqActive=null;
+  var r=q.rw||{};
+  if(r.gold){SAVE.gold+=r.gold;SAVE.qGold+=r.gold;}
+  if(r.xpScroll)xpScrollGive(r.xpScroll);
+  if(r.item&&G)dropLoot(G.hero.x+40,G.hero.y,Math.min(2,r.item-1));
+  if(r.pot)G.potCharge=Math.min(9,G.potCharge+r.pot);
+  if(r.token)SAVE.talRerolls=(SAVE.talRerolls||0)+1;
+  saveWrite();
+  questToast("Quest complete: "+q.n+(r.gold?"  +"+r.gold+"g":""),"#ffd700");
+  SFX.questDone();
+  if(G)floatText(G.hero.x,G.hero.y-70,q.n.toUpperCase()+" COMPLETE","#ffd700");
+}
+/* hook into world events: call from killEnemy / boss kill / token pickup / depth */
+function expqKill(e){
+  if(!G)return;
+  mqProgress("kill",1);
+  if(e&&(e.affix||e.elite||e.type==="colossus")){mqProgress("killElite",1);sqProgress("killElite",1);}
+  sqProgress("kill",1);
+  /* collect-token drops: 35% chance from gate-appropriate foes */
+  if(Math.random()<0.35)maybeDropToken();
+}
+function maybeDropToken(){
+  var tk=collectTokenFor(mqGoalActive()?mqStep():null)||((G.act===2)?"drownedPhial":(G.act===3)?"gildedCoin":(G.act===7)?"frozenRelic":null);
+  if(!tk)return;
+  var q=null; /* side quests override for their token */
+  if(G.sqActive){var sq=sqById(G.sqActive);if(sq&&sq.kind==="collect")q=sq;}
+  if(q)tk=collectTokenFor({g:q.g});
+  var tkc=(TOKEN_ITEMS[tk]&&TOKEN_ITEMS[tk].col)||'#ffd700';
+  G.loot.push({token:tk,slot:'token',col:tkc,tierIdx:0,tierName:'Token',x:clamp(G.hero.x+rand(-60,60),60,AW-60),y:clamp(G.hero.y+rand(-60,60),60,AH-60),r:10,t:0});
+}
+function expqDepth(){if(G){mqProgress("depth",1);sqProgress("depth",1);}}
+function expqBoss(act){
+  if(!G)return;
+  if(G.act<=(mqGoalActive()?mqStep().g:0))mqProgress("boss",1);
+  sqProgress("boss",1);
+}
+/* pick up a token loot object (called from the loot pickup sweep) */
+function expqTokenPickup(it){
+  G.collectKind=it.token;G.collectN=(G.collectN||0)+1;
+  mqProgress("collectToken",1);sqProgress("collectToken",1);
+  var tk=TOKEN_ITEMS[it.token]||{n:"Token",col:"#fff"};
+  floatText(it.x,it.y-18,tk.n,tk.col);SFX.pickup();
+}
+function activeQuestCount(){var n=0;if(mqGoalActive())n++;if(G&&G.sqActive)n++;return n;}
+/* --- quest log panel (reuses celestial backdrop painter) --- */
+var QLOG={open:false,sel:-1,scroll:0};
+function questLogToggle(){QLOG.open=!QLOG.open;QLOG.sel=-1;QLOG.scroll=0;SFX.uiTap();
+  if(QLOG.open&&G){G.fireTouch=false;G.mouse.down=false;G.joy.active=false;G.joy.dx=0;G.joy.dy=0;G.joy.id=null;}}
+function drawQuestLog(){
+  if(!QLOG.open)return;
+  drawBackground();
+  var th=TH(),top=th+14,x=30,w=W-60,y=top,hh=H-top-24;
+  panel(x,y,w,hh,18);
+  ctx.textAlign="center";ctx.fillStyle="#ffd700";ctx.font="bold 20px Cinzel, Georgia, serif";
+  ctx.fillText("QUEST LOG",W/2,y+34);
+  var cy=y+56,list=[];
+  if(mqGoalActive()){var m=mqStep();list.push({main:true,q:m,have:SAVE.mq.have});}
+  else list.push({main:true,done:true});
+  if(G&&G.sqActive)list.push({q:sqById(G.sqActive),have:G.sqHave});
+  var avail=[];for(var i=0;i<SIDEQ.length;i++){var sq=SIDEQ[i];if(!sqDone(sq.id)&&sq.id!==(G&&G.sqActive)&&sq.g<=(G?G.act:1)&&sq.g<=maxGate())avail.push(sq);}
+  for(var j=0;j<avail.length;j++)list.push({avail:avail[j]});
+  for(var k=0;k<list.length;k++){
+    var li=list[k],rh=64;
+    if(cy+rh>y+hh)break;
+    var bx=x+16,bw=w-32,sel=QLOG.sel===k;
+    ctx.save();rrect(bx,cy,bw,rh,10);ctx.clip();
+    ctx.fillStyle=sel?"rgba(60,40,110,.85)":"rgba(24,14,48,.82)";ctx.fillRect(bx,cy,bw,rh);
+    ctx.strokeStyle=li.main?"rgba(255,215,0,.55)":"rgba(139,92,246,.45)";ctx.lineWidth=1.4;
+    rrect(bx,cy,bw,rh,10);ctx.stroke();ctx.restore();
+    ctx.textAlign="left";ctx.fillStyle="#ffd700";ctx.font="bold 13px Nunito, 'Trebuchet MS', sans-serif";
+    var nm=li.done?"THE FALLING WORD — COMPLETE":(li.main?(li.q?li.q.n:""):(li.avail?li.avail.n:li.q.n));
+    if(li.main){ctx.fillStyle="#ffd700";ctx.fillText("★ "+nm,bx+14,cy+22);}
+    else if(li.avail){ctx.fillStyle="#c4b5fd";ctx.fillText("· "+nm+" (available)",bx+14,cy+22);}
+    else{ctx.fillStyle="#e8dff5";ctx.fillText("· "+nm,bx+14,cy+22);}
+    ctx.fillStyle="#b8a8d8";ctx.font="12px Nunito, 'Trebuchet MS', sans-serif";
+    var ob="";
+    if(li.main&&!li.done)ob=li.q.txt+" ("+Math.min(SAVE.mq.have,li.q.n2)+"/"+li.q.n2+")";
+    else if(li.q)ob=li.q.txt+" ("+Math.min(li.have,li.q.n2)+"/"+li.q.n2+")";
+    else if(li.avail)ob=li.avail.txt;
+    else ob="The word is relit. Act II waits.";
+    fitFont(ob,12,false,bw-120);ctx.fillText(ob,bx+14,cy+42);
+    ctx.textAlign="right";ctx.fillStyle="#8b7bb8";ctx.fillText(li.main?"MAIN":"SIDE",bx+bw-12,cy+22);
+    cy+=rh+10;
+  }
+  /* detail of the selected quest */
+  if(QLOG.sel>=0&&QLOG.sel<list.length){
+    var li2=list[QLOG.sel],dy2=y+hh-108;
+    panel(x+8,dy2,w-16,96,12);
+    ctx.textAlign="left";ctx.fillStyle="#e8dff5";ctx.font="12px Nunito, 'Trebuchet MS', sans-serif";
+    var det=li2.main?(li2.done?"Every verse is recovered.":"\""+(li2.q?li2.q.txt:"")+"\""):(li2.avail?"Talk to "+npcNameFor(li2.avail.npc)+" to accept.":"\""+li2.q.txt+"\"");
+    fitFont(det,12,false,w-48);ctx.fillText(det,x+24,dy2+28);
+    if(!li2.main&&li2.q&&!sqDone(li2.q.id)){
+      var b1=mBtn(x+w-230,dy2+44,100,38,"ABANDON",{fill:"#4a1f2a",stroke:"#ff7a8a",col:"#ff9aa8",size:12});
+      var b2=mBtn(x+w-118,dy2+44,100,38,"CLOSE",{fill:"#3a2a63",stroke:"#a78bfa",col:"#e8dff5",size:12});
+    }else{mBtn(x+w-118,dy2+44,100,38,"CLOSE",{fill:"#3a2a63",stroke:"#a78bfa",col:"#e8dff5",size:12});}
+  }else{mBtn(x+w-118,y+hh-58,100,38,"CLOSE",{fill:"#3a2a63",stroke:"#a78bfa",col:"#e8dff5",size:12});}
+  ctx.textBaseline="alphabetic";
+}
+function questLogTap(p){
+  if(!QLOG.open)return false;
+  var th=TH(),top=th+14,x=30,w=W-60,y=top,hh=H-top-24;
+  if(hitBtn(x+w-118,y+hh-58,100,38,p)||hitBtn(x+w-248,y+hh-58,110,38,p)){questLogToggle();return true;}
+  if(QLOG.sel>=0){
+    var dy2=y+hh-108;
+    if(hitBtn(x+w-230,dy2+44,100,38,p)){ /* abandon side quest */
+      if(G&&G.sqActive){questToast("Quest abandoned","#ff9aa8");G.sqActive=null;}
+      QLOG.sel=-1;return true;}
+    if(hitBtn(x+w-118,dy2+44,100,38,p)){QLOG.sel=-1;return true;}
+  }
+  /* row taps */
+  var cy=y+56,list=[];
+  if(mqGoalActive())list.push({main:true});else list.push({main:true,done:true});
+  if(G&&G.sqActive)list.push({});
+  var avail=[];for(var i=0;i<SIDEQ.length;i++){var sq=SIDEQ[i];if(!sqDone(sq.id)&&sq.id!==(G&&G.sqActive)&&sq.g<=(G?G.act:1)&&sq.g<=maxGate())avail.push(sq);}
+  for(var j=0;j<avail.length;j++)list.push({});
+  for(var k=0;k<list.length;k++){var rh=64;if(hitBtn(x+16,cy,w-32,rh,p)){QLOG.sel=(QLOG.sel===k)?-1:k;SFX.uiTap();return true;}cy+=rh+10;if(cy>y+hh)break;}
+  return true;
+}
+function npcNameFor(id){return (NPCS&&NPCS[id])?NPCS[id].n:id;}
+/* --- toast banners (slide from top, 2.5s, above action bar) --- */
+function drawQuestToasts(dt){
+  if(!G||!G.toasts)return;
+  for(var i=G.toasts.length-1;i>=0;i--){
+    var t=G.toasts[i];t.t+=dt;
+    if(t.t>2.5){G.toasts.splice(i,1);continue;}
+    var aIn=Math.min(1,t.t*4),aOut=Math.min(1,(2.5-t.t)*2.5),al=Math.min(aIn,aOut);
+    var tw2=ctx.measureText(t.msg).width;
+    var bw2=Math.min(W-40,tw2+52),bx=W/2-bw2/2,by=(LAND?TH()+8:14)+i*44;
+    ctx.save();ctx.globalAlpha=al;
+    rrect(bx,by,bw2,34,10);ctx.fillStyle="rgba(20,12,40,.92)";ctx.fill();
+    ctx.strokeStyle=t.col;ctx.lineWidth=1.2;rrect(bx,by,bw2,34,10);ctx.stroke();
+    ctx.fillStyle=t.col;ctx.font="bold 13px Nunito, 'Trebuchet MS', sans-serif";ctx.textAlign="center";
+    ctx.fillText(t.msg,W/2,by+22);ctx.restore();
+  }
+}
+/* ============================================================
+   EXP29 PHASE 1 — NPCs: 8 named villagers in the existing gates'
+   villages. Vector-drawn humanoids in the hero/enemy idiom (polygon
+   body, head, glow accents) + one distinguishing vector prop.
+   '!' = quest available, '?' = turn-in ready. Tap-to-talk bottom
+   sheet pauses gameplay. Design: docs/EXPANSION_PLAN.md item 2.
+   ============================================================ */
+var NPCS={
+ vess:{n:"Cantor Vess",g:1,prop:"note",line:"I lost my choir to the first silence. Help me count what still sings.",
+   quest:null,role:"main"},
+ marta:{n:"Marta the Baker",g:1,prop:"bread",line:"Foes smash my flour barrels by night. Thin their numbers, gates 1 to 3.",
+   quest:"oven"},
+ perrin:{n:"Old Perrin",g:2,prop:"bottle",line:"The tide keeps what it takes. Phials, friend. Bring me five.",
+   quest:"phials"},
+ hale:{n:"Sister Hale",g:3,prop:"coin",line:"Gilded elites hoard their irony in coins. Three would do nicely.",
+   quest:"gild"},
+ bren:{n:"Bren the Smith",g:3,prop:"hammer",line:"Elite scrap is the only honest metal. Ten elites, any gate.",
+   quest:"metal"},
+ tobble:{n:"Tobble",g:4,prop:"gear",line:"My ears are full of static. Reach depth four and tell me what you hear.",
+   quest:"staticEars"},
+ isolde:{n:"Warden Isolde",g:5,prop:"sword",line:"One last round for the Static. Fell it, and I rest.",
+   quest:"lastRound"},
+ carto:{n:"The Silent Cartographer",g:9,prop:"quill",line:"... (he writes in the air: THREE RELICS, COLD ONES)",
+   quest:"frost",act2:true}
+};
+function npcListForGate(act){
+  var o=[];
+  for(var k in NPCS){var n=NPCS[k];if(n.g===act)o.push(k);}
+  return o;
+}
+function npcState(id){
+  var n=NPCS[id];
+  if(n.quest){
+    if(sqDone(n.quest))return "done"; /* talked out */
+    if(G&&G.sqActive===n.quest)return "active";
+    return "avail";
+  }
+  /* main-quest givers: ! when the current main step matches their gate and is a talk step */
+  var m=mqGoalActive()?mqStep():null;
+  if(m&&(m.kind==="talk")&&m.g<=n.g)return "avail";
+  return "none";
+}
+function rollNPCs(){ /* called from prepareGate after rollVillage: one spot each, off props/walls */
+  G.npcs=[];
+  var act=G.act||1,ids=npcListForGate(act);
+  for(var i=0;i<ids.length;i++){
+    var id=ids[i];
+    /* deterministic spot near the village well but off everything: reuse hash1 */
+    var t=0,x,y,ok=false;
+    while(t<60&&!ok){
+      x=300+hash1(act*13.7+i*7.9+t*3.1)*(AW-600);
+      y=340+hash1(act*9.3+i*5.3+t*7.7)*(AH-680);
+      ok=true;
+      var dx=x-ACX,dy=y-ACY;if(dx*dx+dy*dy<300*300)ok=false;
+      if(G.walls)for(var w=0;w<G.walls.length;w++){var wv=G.walls[w];
+        if(x+30>wv.x-10&&x-30<wv.x+wv.w+10&&y+30>wv.y-10&&y-30<wv.y+wv.h+10){ok=false;break;}}
+      if(G.props)for(var pr=0;pr<G.props.length;pr++){var pp=G.props[pr];
+        var px=x-pp.x,py=y-pp.y;if(px*px+py*py<90*90){ok=false;break;}}
+      if(ok)for(var q=0;q<G.npcs.length;q++){var nx=x-G.npcs[q].x,ny=y-G.npcs[q].y;
+        if(nx*nx+ny*ny<140*140){ok=false;break;}}
+      t++;
+    }
+    if(ok)G.npcs.push({id:id,x:x,y:y,r:18,t:0});
+  }
+}
+function drawNPCs(cam){
+  if(!G||!G.npcs)return;
+  for(var i=0;i<G.npcs.length;i++){
+    var e=G.npcs[i];
+    if(e.x<cam.x-80||e.x>cam.x+W+80||e.y<cam.y-100||e.y>cam.y+H+80)continue;
+    var n=NPCS[e.id],bob=Math.sin(G.t*2+e.x*.01)*2;
+    ctx.save();ctx.translate(e.x,e.y+bob);
+    /* shadow */
+    ctx.fillStyle="rgba(6,2,14,.3)";ctx.beginPath();ctx.ellipse(0,26-bob,16,6,0,0,7);ctx.fill();
+    /* body: polygon robe in the villager palette */
+    var P=villPal(levelTheme().decor);
+    ctx.fillStyle=P.roof;ctx.beginPath();ctx.moveTo(-10,24);ctx.quadraticCurveTo(-12,2,-6,-8);ctx.lineTo(6,-8);ctx.quadraticCurveTo(12,2,10,24);ctx.closePath();ctx.fill();
+    ctx.strokeStyle=P.trim;ctx.lineWidth=1;ctx.stroke();
+    /* head */
+    ctx.fillStyle="#e8d5b5";ctx.beginPath();ctx.arc(0,-14,6.5,0,7);ctx.fill();
+    /* glow accent */
+    ctx.fillStyle="rgba(255,235,170,.5)";ctx.beginPath();ctx.arc(0,-22,2.5,0,7);ctx.fill();
+    /* distinguishing vector prop */
+    drawNPCProp(n.prop,P.trim);
+    ctx.restore();
+    /* quest marker above the head */
+    var st=npcState(e.id);
+    if(st==="avail"||st==="active"){
+      var my=e.y-46+Math.sin(G.t*3)*2;
+      ctx.save();ctx.translate(e.x,my);
+      ctx.strokeStyle="#ffd700";ctx.fillStyle="#ffd700";ctx.lineWidth=2.5;ctx.lineCap="round";
+      if(st==="avail"){ /* gold ! */
+        ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(0,1);ctx.stroke();
+        ctx.beginPath();ctx.arc(0,5,1.6,0,7);ctx.fill();
+      }else{ /* gold ? on the active quest */
+        ctx.beginPath();ctx.arc(0,-4,4.5,Math.PI*0.9,Math.PI*2.2);ctx.stroke();
+        ctx.beginPath();ctx.moveTo(0,1);ctx.lineTo(0,3);ctx.stroke();
+        ctx.beginPath();ctx.arc(0,7,1.6,0,7);ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+}
+function drawNPCProp(prop,trim){
+  ctx.strokeStyle=trim;ctx.fillStyle=trim;ctx.lineWidth=1.6;ctx.lineCap="round";
+  if(prop==="note"){ctx.beginPath();ctx.arc(16,-20,3,0,7);ctx.stroke();ctx.beginPath();ctx.arc(16,-20,1.2,0,7);ctx.fill();
+    ctx.beginPath();ctx.moveTo(13.6,-18.5);ctx.lineTo(18.4,-21.5);ctx.stroke();}
+  else if(prop==="bread"){ctx.fillStyle="#c89a5a";ctx.beginPath();ctx.ellipse(16,-6,5,3,-.4,0,7);ctx.fill();
+    ctx.strokeStyle="#8a6a3f";ctx.beginPath();ctx.moveTo(13,-7);ctx.lineTo(19,-5);ctx.stroke();}
+  else if(prop==="bottle"){ctx.fillStyle="rgba(140,220,255,.6)";ctx.beginPath();ctx.rect(14,-14,4,10);ctx.fill();
+    ctx.strokeStyle="#5cffcf";ctx.strokeRect(14,-14,4,10);ctx.beginPath();ctx.moveTo(16,-14);ctx.lineTo(16,-18);ctx.stroke();}
+  else if(prop==="coin"){ctx.beginPath();ctx.arc(15,-24,4,0,7);ctx.stroke();
+    ctx.save();ctx.rotate(.5);ctx.strokeRect(13.5,-25.5,3,3);ctx.restore();}
+  else if(prop==="hammer"){ctx.beginPath();ctx.moveTo(14,-4);ctx.lineTo(14,-16);ctx.stroke();
+    ctx.fillStyle="#9aa6c8";ctx.fillRect(10,-20,8,5);}
+  else if(prop==="gear"){ctx.beginPath();ctx.arc(16,-20,4,0,7);ctx.stroke();
+    for(var a=0;a<6;a++){var an=a*1.05;ctx.beginPath();ctx.moveTo(Math.cos(an)*4+16,Math.sin(an)*4-20);ctx.lineTo(Math.cos(an)*6+16,Math.sin(an)*6-20);ctx.stroke();}}
+  else if(prop==="sword"){ctx.strokeStyle="#dce4f5";ctx.beginPath();ctx.moveTo(12,-2);ctx.lineTo(20,-20);ctx.stroke();
+    ctx.strokeStyle="#ffd700";ctx.beginPath();ctx.moveTo(10,-4);ctx.lineTo(14,-4);ctx.stroke();}
+  else if(prop==="quill"){ctx.strokeStyle="#e8dff5";ctx.beginPath();ctx.moveTo(13,-4);ctx.quadraticCurveTo(17,-14,21,-22);ctx.stroke();
+    ctx.strokeStyle="#ffd700";ctx.beginPath();ctx.moveTo(21,-22);ctx.lineTo(23,-25);ctx.stroke();}
+}
+/* --- tap-to-talk --- */
+var DIA=null; /* {npc, lines:[], li:0, btns:[]} */
+function npcHit(p){
+  if(!G||!G.npcs)return null;
+  for(var i=0;i<G.npcs.length;i++){
+    var e=G.npcs[i];
+    var dx=p.x+G.cam.x-e.x,dy=p.y+G.cam.y-e.y;
+    if(dx*dx+dy*dy<60*60)return e;
+  }
+  return null;
+}
+function npcTalk(id){
+  var n=NPCS[id],st=npcState(id);
+  DIA={npc:id,li:0,btns:[]};
+  if(st==="avail"){
+    if(n.quest){DIA.lines=[n.line];DIA.btns=["ACCEPT","CLOSE"];}
+    else{ /* main-quest talk step */
+      var m=mqStep();DIA.lines=[m.txt,m.fin];DIA.btns=["COMPLETE","CLOSE"];
+    }
+  }else if(st==="active"){DIA.lines=[n.line,"(already on it: see the quest log)"];DIA.btns=["CLOSE"];}
+  else{DIA.lines=[n.line];DIA.btns=["CLOSE"];}
+  SFX.questAccept();
+}
+function diaClose(){DIA=null;}
+function diaPrimary(){ /* the first button: accept / complete */
+  if(!DIA)return;
+  var n=NPCS[DIA.npc],st=npcState(DIA.npc);
+  if(DIA.btns[0]==="ACCEPT"&&n.quest)sqAccept(n.quest);
+  else if(DIA.btns[0]==="COMPLETE"){
+    mqProgress("talk",1); /* main-quest talk step completes here */
+  }
+  DIA=null;
+}
+function drawDialogue(){
+  if(!DIA||!G)return;
+  var n=NPCS[DIA.npc];
+  /* bottom sheet ABOVE the action bar: portrait bar sits in the bottom ~120px on phone */
+  var bh=116,bx=16,by=H-16-bh-118,bw=W-32;
+  ctx.save();ctx.globalAlpha=.35;ctx.fillStyle="#06030d";ctx.fillRect(0,0,W,H);ctx.restore();
+  panel(bx,by,bw,bh,14);
+  ctx.strokeStyle="#c9a227";ctx.lineWidth=1.2;panel(bx,by,bw,bh,14);ctx.stroke();
+  ctx.textAlign="left";ctx.fillStyle="#ffe9a8";ctx.font="bold 14px Nunito, 'Trebuchet MS', sans-serif";
+  ctx.fillText(n.n,bx+18,by+28);
+  ctx.fillStyle="#e8dff5";ctx.font="13px Nunito, 'Trebuchet MS', sans-serif";
+  var line=DIA.lines[Math.min(DIA.li,DIA.lines.length-1)]||"";
+  fitFont(line,13,false,bw-36);ctx.fillText(line,bx+18,by+54);
+  /* buttons */
+  var b2=DIA.btns.length;
+  for(var i=0;i<b2;i++){
+    var w2=110,x2=bx+bw-18-(b2-i)*118;
+    mBtn(x2,by+bh-50,w2,38,DIA.btns[i],{fill:i===0?"#6d28d9":"#3a2a63",stroke:i===0?"#ffd700":"#a78bfa",col:"#e8dff5",size:12});
+  }
+  ctx.textBaseline="alphabetic";
+}
+function diaRects(){
+  if(!DIA)return [];
+  var bh=116,bx=16,by=H-16-bh-118,bw=W-32,out=[],b2=DIA.btns.length;
+  for(var i=0;i<b2;i++){var w2=110,x2=bx+bw-18-(b2-i)*118;
+    out.push({x:x2,y:by+bh-50,w:w2,h:38,act:DIA.btns[i]});}
+  return out;
+}
+function diaTap(p){
+  var R=diaRects();
+  for(var i=0;i<R.length;i++){
+    if(hitBtn(R[i].x,R[i].y,R[i].w,R[i].h,p)){
+      if(R[i].act==="CLOSE")diaClose();else diaPrimary();
+      return true;
+    }
+  }
+  return true; /* swallow taps while open */
+}
 /* START GATE / CHECKPOINT: LSEL 0 = continue the saved run, n>=1 = start fresh at gate n (up to the deepest gate reached). */
 var LSEL=1;
 function maxGate(){return Math.max(1,SAVE.chron||1);}
@@ -513,6 +942,7 @@ function prepareGate(n){
   G.banner="GATE "+n+" — "+levelTheme().name.toUpperCase();G.bannerT=3;
   rollVillage();rollProps();
   questInit();
+  rollNPCs(); /* EXP29: villagers with quests */
 }
 /* ---------- BREAKABLE PROPS (D4 brief #7): barrels, urns, crates ----------
    8-10 props per gate, procedurally drawn, smash on any hit (bullet, nova, storm,
@@ -1128,6 +1558,11 @@ function rollTierWithPity(base){
   return t;
 }
 function dropLoot(x,y,forceMin){
+  /* NaN guard (accept29): quest rewards can fire while the hero position is transiently
+     non-finite; clamp() passes NaN through and lootBack then throws in createLinearGradient.
+     Fall back to the hero, else arena centre. */
+  if(!isFinite(x))x=(G&&G.hero&&isFinite(G.hero.x))?G.hero.x:AW/2;
+  if(!isFinite(y))y=(G&&G.hero&&isFinite(G.hero.y))?G.hero.y:AH/2;
   x=clamp(x,60,AW-60);y=clamp(y,60,AH-60);
   var it=makeLoot(x,y,forceMin);
   var cur=SAVE.gear[it.slot];
@@ -1144,6 +1579,8 @@ function dropLoot(x,y,forceMin){
   }
 }
 function dropGem(x,y){
+  if(!isFinite(x))x=(G&&G.hero&&isFinite(G.hero.x))?G.hero.x:AW/2;
+  if(!isFinite(y))y=(G&&G.hero&&isFinite(G.hero.y))?G.hero.y:AH/2;
   x=clamp(x,60,AW-60);y=clamp(y,60,AH-60);
   var gm=makeGem(x,y);gm.better=false;
   G.loot.push(gm);
@@ -1457,6 +1894,108 @@ function ambSync(){ /* call after any mute/ac change: keeps one loop, only when 
 }
 function toggleMute(){
   SAVE.mute=!sfxMuted();saveWrite();ambSync();
+  musicSync(); /* EXP29: the generative loop obeys the mute too */
+}
+/* ============================================================
+   EXP29 PHASE 1 — GENERATIVE MUSIC (plan 3.1-3.2): a per-biome
+   scheduler that plays notes from a scale table on a tempo grid.
+   Buses: musicBus (-18 dB) + sfxBus (-12 dB) under one master.
+   The old tone()/puff() route straight to destination; we wrap
+   them onto sfxBus if it exists (kept optional so old tests pass).
+   Boss fights: tempo +12 BPM + a low 50 Hz pulse. Combat layer:
+   a soft 16th-note noise hat while any foe is within aggro range.
+   ============================================================ */
+var MUS={gain:null,sfx:null,sch:0,bpm:70,beat:0,bar:0,layer:0,combat:0,on:false};
+function musInit(){ /* build buses once, lazily, after the first user tap */
+  var a=AC;if(!a||MUS.gain)return;
+  try{
+    var master=a.createGain();master.gain.value=1;master.connect(a.destination);
+    var mg=a.createGain();mg.gain.value=0.16;mg.connect(master); /* music <= -18 dB */
+    var sg=a.createGain();sg.gain.value=0.22;sg.connect(master);  /* sfx  <= -12 dB */
+    MUS.gain=mg;MUS.sfx=sg;MUS.master=master;
+    /* route the old AMB loop through the music bus so the mute kills it too */
+    if(AMB&&AMB.g){try{AMB.g.disconnect();AMB.g.connect(mg);}catch(e){}}
+  }catch(e){}
+}
+function musScale(){ /* per-gate scale tables (plan 3.2) */
+  var g=G?(G.act||1):1;
+  var T={
+   1:{bpm:70,root:220,sc:[0,2,3,5,7,8,11],wave:"sine",pad:1},            /* A harmonic minor, somber */
+   2:{bpm:62,root:147,sc:[0,2,3,5,7,9,10],wave:"sine",pad:2},             /* D dorian, underwater */
+   3:{bpm:96,root:165,sc:[0,4,7,11],wave:"triangle",pad:0,dip:1},          /* E major, false-bright */
+   4:{bpm:120,root:196,sc:[0,1,2,3,4,5,6,7,8,9,10,11],wave:"square",pad:0},/* chromatic static */
+   5:{bpm:84,root:131,sc:[0,2,3,5,7,8,10],wave:"sawtooth",pad:0,climb:1}, /* C minor ostinato */
+   6:{bpm:60,root:131,sc:[0,2,4,6,7,9,11],wave:"sine",pad:1},              /* C lydian, serene */
+   7:{bpm:58,root:156,sc:[0,2,3,5,7,8,10],wave:"sine",pad:3},              /* Eb aeolian, glassy */
+   8:{bpm:54,root:98,sc:[0,1,3,5,7,8,10],wave:"triangle",pad:2},           /* G phrygian, sour */
+   9:{bpm:66,root:117,sc:[0,1,3,5,6,8,10],wave:"sine",pad:4}                /* Bb locrian, alien */
+  };
+  return T[Math.min(9,Math.max(1,g))]||T[1];
+}
+function musNote(f,dur,wave,vol,bus){
+  var a=AC;if(!a||sfxMuted())return;
+  try{
+    var o=a.createOscillator(),g=a.createGain(),fl=a.createBiquadFilter(),t0=a.currentTime;
+    o.type=wave||"sine";o.frequency.value=f;
+    fl.type="lowpass";fl.frequency.value=1400;
+    g.gain.setValueAtTime(0.0001,t0);
+    g.gain.linearRampToValueAtTime(vol||0.06,t0+0.03); /* >=30 ms ramps: no clicks */
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+    o.connect(fl);fl.connect(g);g.connect(bus||MUS.gain||a.destination);
+    o.start(t0);o.stop(t0+dur+0.02);
+  }catch(e){}
+}
+function musTick(dt){ /* called from the frame loop: schedules notes on the beat grid */
+  var a=AC;if(!a||sfxMuted()||!G||STATE!=="play"||G.paused||QLOG.open||DIA){MUS.on=false;return;}
+  MUS.on=true;
+  musInit();
+  if(!MUS.gain)return;
+  var T=musScale();
+  var bpm=T.bpm+(G.bossSpawned&&!G.bossDefeated?12:0);
+  MUS.sch+=dt;
+  var beatLen=60/bpm;
+  if(MUS.sch<beatLen)return;
+  MUS.sch-=beatLen;
+  MUS.beat=(MUS.beat+1)%16; /* 4 bars of 4 */
+  if(MUS.beat%4===0)MUS.bar++;
+  var root=T.root,sc=T.sc;
+  /* boss layer: 50 Hz pulse every 4 beats */
+  if(G.bossSpawned&&!G.bossDefeated&&MUS.beat%4===0)musNote(50,beatLen*3.6,"sine",0.10);
+  /* combat layer: soft 16th hat while foes near */
+  if(MUS.combat&&MUS.beat%1===0)musNote(6000+rand(0,800),0.02,"square",0.012);
+  /* main voice: seeded pick from the scale */
+  var n=sc[Math.floor(hash1(MUS.bar*7.3+MUS.beat*1.7)*sc.length)%sc.length];
+  var oct=(hash1(MUS.bar*3.1+MUS.beat*5.9)<0.3)?2:1;
+  var f=root*Math.pow(2,n/12)*oct;
+  /* gate 5 climbs: pitch rises every 8 bars */
+  if(T.cimb)f*=Math.pow(2,Math.floor(MUS.bar/8)/12);
+  /* gate 3 false-bright: every 4th bar drops a semitone */
+  if(T.dip&&(MUS.bar%4===3))f*=Math.pow(2,-1/12);
+  musNote(f,beatLen*(T.pad?2.2:1.1),T.wave,T.pad?0.05:0.055);
+  /* pad types: slow detuned bed every bar start */
+  if(T.pad&&MUS.beat===0){
+    musNote(root/2,beatLen*7,"sine",0.035);
+    musNote(root/2*1.007,beatLen*7,"sine",0.03);
+  }
+  if(T.pad===2&&MUS.beat===8){ /* bubbles for the drowned verse */
+    var a2=AC;try{var src=a2.createBufferSource(),bp=a2.createBiquadFilter(),g2=a2.createGain(),t0=a2.currentTime;
+      if(!NOISE_BUF){NOISE_BUF=a2.createBuffer(1,a2.sampleRate*0.2|0,a2.sampleRate);var d=NOISE_BUF.getChannelData(0);for(var i=0;i<d.length;i++)d[i]=Math.random()*2-1;}
+      src.buffer=NOISE_BUF;bp.type="bandpass";bp.Q.value=2;
+      bp.frequency.setValueAtTime(200,t0);bp.frequency.exponentialRampToValueAtTime(1200,t0+beatLen*2);
+      g2.gain.setValueAtTime(0.0001,t0);g2.gain.linearRampToValueAtTime(0.03,t0+0.05);g2.gain.exponentialRampToValueAtTime(0.0001,t0+beatLen*2);
+      src.connect(bp);bp.connect(g2);g2.connect(MUS.gain);src.start(t0);src.stop(t0+beatLen*2+0.02);}catch(e){}
+  }
+}
+function musicSync(){ /* start/stop with the mute state */
+  if(sfxMuted())MUS.on=false;
+}
+/* combat proximity: set once per second from update() */
+function musCombatPoll(){
+  if(!G||!G.hero)return;
+  var c=0;
+  for(var i=0;i<G.enemies.length;i++){var e=G.enemies[i];
+    var dx=e.x-G.hero.x,dy=e.y-G.hero.y;if(dx*dx+dy*dy<420*420)c++;}
+  MUS.combat=c>0?1:0;
 }
 var SFX={
   shoot:function(){if(!sfxGate("shoot",85))return;tone(rand(300,340),0.07,"triangle",0.022,-120);},
@@ -1477,7 +2016,11 @@ var SFX={
   level:function(){tone(523,0.12,"sine",0.07);setTimeout(function(){tone(659,0.12,"sine",0.07);},100);setTimeout(function(){tone(784,0.18,"sine",0.07);},200);},
   boss:function(){tone(98,0.5,"sawtooth",0.08,-40);setTimeout(function(){tone(78,0.6,"sawtooth",0.07,-30);},320);},
   pickup:function(){if(!sfxGate("pickup",40))return;tone(1100,0.06,"triangle",0.03,120);},
-  death:function(){tone(300,0.5,"sawtooth",0.08,-200);setTimeout(function(){tone(150,0.7,"sawtooth",0.07,-110);},260);setTimeout(function(){tone(75,0.9,"sine",0.08,-45);},560);}
+  death:function(){tone(300,0.5,"sawtooth",0.08,-200);setTimeout(function(){tone(150,0.7,"sawtooth",0.07,-110);},260);setTimeout(function(){tone(75,0.9,"sine",0.08,-45);},560);},
+  /* EXP29: quest + UI sounds (plan 3.3): tick on taps, chimes on accept/complete */
+  uiTap:function(){if(!sfxGate("uiTap",60))return;tone(1000,0.03,"sine",0.018);},
+  questAccept:function(){tone(660,0.1,"sine",0.05);setTimeout(function(){tone(880,0.14,"sine",0.05);},90);},
+  questDone:function(){tone(523,0.12,"sine",0.055);setTimeout(function(){tone(659,0.12,"sine",0.055);},100);setTimeout(function(){tone(784,0.2,"sine",0.055);},200);}
 };
 
 /* ---------- Game state ---------- */
@@ -2193,7 +2736,13 @@ var ETYPES={
   sentinel:{hp:150,sp:30, dmg:16, xp:16, r:21, gold:[12,20], w:8,  minG:9},      /* tower shield blocks front shots */
   weeper:  {hp:60, sp:40, dmg:14, xp:13, r:14, gold:[8,16],  w:8,  minG:12},     /* fades out and blinks to the hero */
   widow:   {hp:75, sp:38, dmg:20, xp:16, r:16, gold:[12,22], w:6,  minG:15},     /* sniper: laser sight, one fast bolt */
-  colossus:{hp:420,sp:22, dmg:30, xp:30, r:30, gold:[25,45], w:5,  minG:18}      /* slow giant, telegraphed ground slam */
+  colossus:{hp:420,sp:22, dmg:30, xp:30, r:30, gold:[25,45], w:5,  minG:18},     /* slow giant, telegraphed ground slam */
+  /* EXP29 ACT II (plan 4.1): reskinned variants of existing archetypes, one new behavior each.
+     XP stays inside the quadratic family (base xp * mkFoe's act curve; values here are at
+     most +60% over gate-9 peers, plan 4.3). */
+  inkborn:{hp:34, sp:74, dmg:12, xp:9,  r:14, gold:[4,9],  w:26, minG:10, ink:true}, /* melee swarm; slowing ink pool on death */
+  corvid:{hp:48, sp:52, dmg:13, xp:12, r:15, gold:[6,12],  w:16, minG:11, ranged:true, blinkhit:true}, /* kiter; teleports 120px when first hit */
+  blank: {hp:20, sp:126,dmg:15, xp:8,  r:12, gold:[3,7],   w:22, minG:12, pairs:true} /* fast fragile melee; spawns drawn as a self-drawing line */
 };
 /* Quadrant zones removed: one room per gate, no mid-room zone switches. zoneMod stays neutral for callers. */
 var ZONE_NEUTRAL={speed:1,gold:1,dmg:1,spawn:1,xp:1,hero:1};
@@ -2243,6 +2792,11 @@ function spawnEnemy(forceType){
 }
 function mkFoe(type,x,y){
   var base=ETYPES[type];
+  /* EXP29: blanks spawn in pairs (one extra drawn-from-nothing twin) */
+  if(base.pairs&&Math.random()<0.5){
+    var tw=mkFoeRaw(type,x+rand(-50,50),y+rand(-50,50));
+    if(tw){G.enemies.push(tw);tw.warp=0.6;}
+  }
   var act=(G.act||1);
   var scaleF=(1+Math.min(2.2,G.t/240))*Math.min(40,Math.pow(1.22,act-1));
   if(G.modHp)scaleF*=G.modHp;
@@ -2263,8 +2817,22 @@ function mkFoe(type,x,y){
   }
   return en;
 }
+function mkFoeRaw(type,x,y){ /* EXP29: twin builder without pair-recursion */
+  var base=ETYPES[type];
+  if(!base)return null;
+  var act=(G.act||1);
+  var scaleF=(1+Math.min(2.2,G.t/240))*Math.min(40,Math.pow(1.22,act-1));
+  if(G.modHp)scaleF*=G.modHp;
+  var dmgF=Math.min(2.2,Math.pow(1.05,act-1));
+  var xpF=Math.min(14,Math.pow(1.22,act-1));
+  var en={type:type,x:x,y:y,r:base.r,hp:base.hp*scaleF,maxhp:base.hp*scaleF,
+    sp:base.sp*rand(.85,1.15),dmg:base.dmg*dmgF,xp:Math.round(base.xp*xpF),gold:base.gold,ranged:!!base.ranged,
+    shootCd:rand(1,2.5),hitT:0,wob:rand(0,Math.PI*2),lungeT:0,warp:0.9,weave:!!base.weave};
+  return en;
+}
 var SHIP_HUES={husk:"#8b7bb8",skitter:"#ff7ab0",brute:"#d98a3a",spitter:"#5affb0",wisp:"#7fe6ff",shieldbearer:"#9aa6c8",bomber:"#ff8a3a",hexer:"#c46bff",
-  charger:"#ffb14d",summoner:"#7aff9a",sentinel:"#9fc4ff",weeper:"#cfe8ff",widow:"#ff4d6a",colossus:"#ffb060"};
+  charger:"#ffb14d",summoner:"#7aff9a",sentinel:"#9fc4ff",weeper:"#cfe8ff",widow:"#ff4d6a",colossus:"#ffb060",
+  inkborn:"#7a7aff",corvid:"#b0a0ff",blank:"#ffffff"}; /* EXP29 */
 /* Ship lifecycle: 0 fly-in (0.7s) -> 1 hover+beam (0.6s) -> 2 fly-out (0.7s). */
 function updateShips(dt){
   if(!G.ships)return;
@@ -2327,7 +2895,9 @@ var BOSS_STYLES=[
   /* BATCH 3 (B3): three new Wardens with readable telegraphs */
   {name:"Hymnal Horror", col:"#1d3a2a",trim:"#7aff9a",shape:"hymnal",  atk:"choir",  desc:"Living organ, chanting rings"},
   {name:"Pale Seraph",   col:"#dfe8f2",trim:"#ff4d6a",shape:"seraph",  atk:"feathers",desc:"Broken seraph, feather volleys"},
-  {name:"Choir of Nails",col:"#3a3a44",trim:"#dcdcff",shape:"nails",   atk:"nails",  desc:"Spike crown, radial nail bursts"}
+  {name:"Choir of Nails",col:"#3a3a44",trim:"#dcdcff",shape:"nails",   atk:"nails",  desc:"Spike crown, radial nail bursts"},
+  /* EXP29 ACT II (plan 4.2): THE ENDLINE — gate 12, two phases */
+  {name:"The Endline",   col:"#0a0a0a",trim:"#ffffff",shape:"endline", atk:"endline",desc:"Armored serif-figure, quill-lance"}
 ];
 function spawnBoss(){
   G.bossSpawned=true;SFX.boss();
@@ -2339,7 +2909,9 @@ function spawnBoss(){
      1.30x per gate capped at 150x (142,500 HP), which lands exactly where hero power
      saturates; damage 1.05x/gate capped at 2.2x. Boss XP/gold follow the enemy XP curve. */
   var a=G.act||1,m=Math.min(150,Math.pow(1.30,a-1)),dm=Math.min(2.2,Math.pow(1.05,a-1)),mx=Math.min(25,Math.pow(1.22,a-1));
-  var bs=BOSS_STYLES[(a-1)%BOSS_STYLES.length];
+  var bsi=(a-1)%BOSS_STYLES.length;
+  if(a===12)bsi=BOSS_STYLES.length-1; /* EXP29: gate 12 is always THE ENDLINE */
+  var bs=BOSS_STYLES[bsi];
   G.banner=a===1?"THE "+bs.name.toUpperCase()+" AWAKENS":"GATE "+a+" — "+bs.name.toUpperCase()+" STIRS";G.bannerT=3;
   G.enemies.push({type:"boss",bcol:bs.col,btrim:bs.trim,bname:bs.name,shape:bs.shape,atk:bs.atk,x:G.hero.x,y:G.hero.y-320,r:38+Math.min(16,a*2),hp:Math.round(950*m),maxhp:Math.round(950*m),sp:52+a*3,dmg:Math.round((22+a*4)*dm),xp:Math.round(40*Math.min(14,mx)*(1+a*0.5)),gold:[60+a*30,100+a*45], /* DEC26 balance: was 100*mx*a xp and 120-200*mx*a gold (about 80k gold per boss at gate 20) */
     ranged:true,shootCd:1.5,hitT:0,wob:0,lungeT:0,boss:true,atkT:0,phase:0,ang:0});
@@ -2389,6 +2961,62 @@ function bossAttack(e,h,d,a,dt){
         for(var fv=0;fv<5;fv++){var fa=a+(fv-2)*0.16;
           G.eBullets.push({x:e.x,y:e.y,vx:Math.cos(fa)*230,vy:Math.sin(fa)*230,life:2.4,dmg:dm*.7,r:5,feather:true});}}
       if(e.fvol.t>1.2)e.fvol=null;}
+  }else if(e.atk==="endline"){ /* EXP29: THE ENDLINE (plan 4.2). Telegraphs are drawn lines: readable on iPhone. */
+    e.ang+=dt*0.4;
+    var ph2=e.hp<e.maxhp*0.55; /* phase 2 at 55% (plan 4.2) */
+    if(!e.kneel&&ph2&&!e.p2){ /* transition: kneel 2s, safe window, arena inverts */
+      e.p2=1;e.kneel=2.0;e.atkT=3.2;SFX.boss();
+      return false;
+    }
+    if(e.kneel>0){e.kneel-=dt;return false;}
+    var rage=e.hp<e.maxhp*0.25; /* enrage at 25%: timers -20% */
+    if(e.atkT<=0){
+      e.atkT=(rage?2.0:2.5);
+      var pick2=irand(0,2);
+      if(pick2===0){ /* thrust telegraph: 1 line (p1) or 2 curved lines (p2) */
+        e.endline={k:"thrust",t:0,a:a,a2:a+rand(0.6,1.2),p2:ph2};
+      }else if(pick2===1){ /* sweep: 180 arc wind-up 500ms */
+        e.endline={k:"sweep",t:0,a:a};
+      }else if(ph2){ /* inkfall rain: vertical strokes telegraphed by dots, 3 waves */
+        e.endline={k:"rain",t:0,w:0,n:0};
+      }else{ /* phase 1 summons at 75% and 60% */
+        if(e.hp<e.maxhp*0.75&&!e.sum1){e.sum1=1;sumEndlineBlanks(e,2);}
+        else if(e.hp<e.maxhp*0.60&&!e.sum2){e.sum2=1;sumEndlineBlanks(e,2);}
+        e.endline={k:"thrust",t:0,a:a,p2:false};
+      }
+    }
+    var en=e.endline;
+    if(en){
+      en.t+=dt;
+      var wound=en.k==="thrust"?(rage?0.56:0.7):en.k==="sweep"?0.5:0.55; /* <= 900ms windups */
+      if(en.k==="thrust"&&en.t>wound&&!en.fired){
+        en.fired=true;
+        var dirs=ph2?[en.a,en.a2||en.a+0.9]:[en.a];
+        for(var d2=0;d2<dirs.length;d2++){
+          var an5=dirs[d2],curl=ph2?0.35:0;
+          for(var st2=0;st2<7;st2++){
+            var sx=e.x+Math.cos(an5)*(40+st2*70)+Math.sin(an5)*curl*st2*st2*3;
+            var sy=e.y+Math.sin(an5)*(40+st2*70)-Math.cos(an5)*curl*st2*st2*3;
+            G.eBullets.push({x:sx,y:sy,vx:Math.cos(an5)*260,vy:Math.sin(an5)*260,life:1.4,dmg:dm*.7,r:5});
+          }
+        }
+      }
+      if(en.k==="sweep"&&en.t>0.5&&!en.fired){
+        en.fired=true;
+        for(var sw=0;sw<10;sw++){var sa=en.a-1.57+sw*0.35;
+          G.eBullets.push({x:e.x+Math.cos(sa)*e.r,y:e.y+Math.sin(sa)*e.r,vx:Math.cos(sa)*220,vy:Math.sin(sa)*220,life:1.2,dmg:dm*.6,r:5});}
+      }
+      if(en.k==="rain"){
+        if(en.t>0.55&&en.n<3&&Math.floor(en.t*10)!==Math.floor((en.t-dt)*10)){
+          en.n++;
+          for(var rr=0;rr<4;rr++){
+            var rx=h.x+rand(-160,160),ry=h.y+rand(-120,120);
+            G.eBullets.push({x:rx,y:Math.max(60,ry-320),vx:0,vy:330,life:1.5,dmg:dm*.55,r:5,inkdrop:true});
+          }
+        }
+      }
+      if(en.t>2.0)e.endline=null;
+    }
   }else if(e.atk==="nails"){ // BATCH 3 (B3): Choir of Nails — spikes raise in a telegraph ring, then fire outward
     if(e.atkT<=0){e.atkT=3.4;e.nails={t:0,n:0};}
     if(e.nails){e.nails.t+=dt;
@@ -2400,8 +3028,61 @@ function bossAttack(e,h,d,a,dt){
   }
   return false;
 }
+function sumEndlineBlanks(e,n){ /* EXP29: the Endline summons Blanks (plan 4.2) */
+  for(var i=0;i<n;i++){
+    var b=mkFoeRaw("blank",e.x+rand(-140,140),e.y+rand(-140,140));
+    if(b){b.warp=0.6;G.enemies.push(b);}
+  }
+}
 function drawBossBody(e,flash){
   var c=flash?"#fff":(e.bcol||"#3d2b5a"),tr=e.btrim||"#ffd700",r=e.r,t=e.wob;
+  if(e.shape==="endline"){ /* EXP29: THE ENDLINE — armored serif-figure of huge white strokes on a black core */
+    var kn=e.kneel>0;
+    ctx.save();if(kn)ctx.translate(0,r*0.25);
+    /* black core body */
+    ctx.fillStyle="#0a0a0a";ctx.beginPath();
+    ctx.moveTo(-r*.55,r*.7);ctx.lineTo(-r*.45,-r*.4);ctx.lineTo(0,-r*.75);ctx.lineTo(r*.45,-r*.4);ctx.lineTo(r*.55,r*.7);ctx.closePath();ctx.fill();
+    /* white serif strokes: armor plating drawn as bold strokes */
+    ctx.strokeStyle="#fff";ctx.lineWidth=5;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(-r*.3,-r*.5);ctx.lineTo(-r*.3,r*.5);ctx.stroke(); /* spine stroke */
+    ctx.beginPath();ctx.moveTo(r*.3,-r*.5);ctx.lineTo(r*.3,r*.5);ctx.stroke();
+    ctx.lineWidth=3;
+    for(var sgm=0;sgm<3;sgm++){ /* crossbars */
+      ctx.beginPath();ctx.moveTo(-r*.42,-r*.3+sgm*r*.35);ctx.lineTo(r*.42,-r*.3+sgm*r*.35);ctx.stroke();
+    }
+    /* head: a full stop — black disc ringed white */
+    ctx.fillStyle="#000";ctx.beginPath();ctx.arc(0,-r*.9,r*.22,0,7);ctx.fill();
+    ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.stroke();
+    /* the quill-lance: long stroke held at the side */
+    ctx.strokeStyle=tr;ctx.lineWidth=3;
+    var la=e.endline?e.endline.a:e.ang;
+    ctx.beginPath();ctx.moveTo(Math.cos(la)*r*.4,Math.sin(la)*r*.4);
+    ctx.lineTo(Math.cos(la)*r*1.9,-r*.9+Math.sin(la)*r*.4);ctx.stroke();
+    /* telegraph: the thrust lines draw themselves across the floor */
+    if(e.endline&&e.endline.k==="thrust"&&!e.endline.fired){
+      var prog=Math.min(1,e.endline.t/(e.endline.p2?0.62:0.7));
+      var dirs=e.endline.p2?[e.endline.a,e.endline.a2]:[e.endline.a];
+      for(var tl=0;tl<dirs.length;tl++){
+        var an6=dirs[tl];
+        ctx.save();ctx.rotate(0);
+        ctx.setLineDash([10,8]);ctx.strokeStyle="rgba(255,255,255,.75)";ctx.lineWidth=3;
+        var ex6=Math.cos(an6)*620*prog,ey6=Math.sin(an6)*620*prog;
+        ctx.beginPath();ctx.moveTo(Math.cos(an6)*r,Math.sin(an6)*r);ctx.lineTo(ex6,ey6);ctx.stroke();
+        ctx.setLineDash([]);ctx.restore();
+      }
+    }
+    if(e.endline&&e.endline.k==="sweep"&&!e.endline.fired){ /* sweep arc telegraph */
+      ctx.strokeStyle="rgba(255,255,255,"+(0.35+0.4*Math.abs(Math.sin(e.endline.t*12)))+")";
+      ctx.lineWidth=5;ctx.beginPath();ctx.arc(0,0,r+34,e.endline.a-1.57,e.endline.a+1.57);ctx.stroke();
+    }
+    if(e.kneel>0){ /* phase-2 kneel: the glyph rings invert */
+      ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.setLineDash([4,6]);
+      ctx.beginPath();ctx.arc(0,0,r+60,0,7);ctx.stroke();ctx.setLineDash([]);
+    }
+    ctx.restore();
+    ctx.shadowBlur=0;
+    return;
+  }
   ctx.shadowColor=tr;ctx.shadowBlur=18;
   if(e.shape==="leviathan"){ // serpent coils + fanged maw
     for(var i=4;i>=1;i--){ctx.fillStyle=i%2?shade(e.bcol,-10):c;ctx.beginPath();ctx.arc(Math.sin(t+i)*r*.5,Math.cos(t*.8+i)*r*.35+i*4,r*(0.45+i*0.1),0,7);ctx.fill();}
@@ -2637,16 +3318,41 @@ function questReward(){
   floatText(G.hero.x,G.hero.y-84,"QUEST CHAIN COMPLETE  +200g  +1 gem","#ffd700");
   SFX.level();
 }
-function questInit(){G.quest={step:0,kill:0,prop:0,gold:0,goldBase:G.goldRun,done:false,rewardT:0};}
+function questInit(){
+  G.quest={step:0,kill:0,prop:0,gold:0,goldBase:G.goldRun,done:false,rewardT:0};
+  G.toasts=[];G.collectKind=null;G.collectN=0;G.d5elite=0;
+  if(typeof expqDepth==="function"&&G.act>(G.expqDepthDone||0)){G.expqDepthDone=G.act;expqDepth();} /* EXP29: each new gate depth counts */
+}
 function questGoldPoll(){ /* step 3 counts gold GATHERED THIS GATE (goldRun since chain start) */
   var q=G&&G.quest;if(!q||q.done)return;
   if(QUESTS[q.step].kind==="gold"){q.gold=G.goldRun-q.goldBase;questCheck();}
 }
 function drawQuestTracker(){ /* left HUD column under the hero panel (portrait + LAND) */
+  drawQuestBtn(); /* EXP29: quest log button + toast banners */
   if(!G||!G.quest)return;
   if(LAND){drawQuestLand();return;}
   if(UIK===1){ctx.save();ctx.translate(0,34);drawQuestTrackerRaw();ctx.restore();return;} /* B6C: clear of the taller left panel */
   ctx.save();ctx.translate(14,(COARSE?8+116*UIK:8+134*UIK)+52);ctx.scale(1.2,1.2);ctx.translate(-14,-150);drawQuestTrackerRaw();ctx.restore();
+}
+function questLogTapBtn(p){
+  var r=questBtnRect();
+  if(hitBtn(r.x-6,r.y-6,r.w+12,r.h+12,p)){questLogToggle();return true;}
+  return false;
+}
+function questBtnRect(){
+  /* EXP29: "Q" button in the top-left cluster; portrait sits under the hero panel,
+     landscape sits beside the pause/bag icons. Never over the action bar. */
+  if(LAND){var LI=landIcons();return {x:LI.bag.x-14-56,y:LI.bag.y,w:56,h:48};}
+  return {x:8,y:(COARSE?8+116*UIK:8+148*UIK)+6,w:56*UIK,h:44*UIK};
+}
+function drawQuestBtn(){
+  var r=questBtnRect();
+  ctx.save();ctx.scale(1/UIK,1/UIK);ctx.restore();
+  var n=activeQuestCount();
+  mBtn(r.x,r.y,r.w,r.h,"☰ Q"+(n?" ("+n+")":""),{fill:"rgba(40,26,84,.92)",stroke:"#c9a227",col:"#ffe9a8",size:(LAND?13:15)});
+  if(n&&!QLOG.open){ /* small gold star badge */
+    ctx.fillStyle="#ffd700";ctx.beginPath();ctx.arc(r.x+r.w-8,r.y+8,7,0,7);ctx.fill();
+    ctx.fillStyle="#2a1a04";ctx.font="bold 9px Nunito";ctx.textAlign="center";ctx.fillText(String(n),r.x+r.w-8,r.y+11);}
 }
 function drawQuestTrackerRaw(){
   var q=G.quest;
@@ -2677,12 +3383,19 @@ function drawCombo(){
   ctx.restore();ctx.textBaseline="alphabetic";
 }
 function killEnemy(e){
+  /* EXP29: inkborn leaves a short-lived slowing ink pool (plan 4.1) */
+  if(e.type==="inkborn"&&G){
+    G.inkPools=G.inkPools||[];
+    G.inkPools.push({x:e.x,y:e.y,r:46,t:0,life:3});
+    burst(e.x,e.y,"#2a2a70",10,90);
+  }
   if(typeof PITY_N!=="undefined")PITY_N++; /* Q28-BAL: dry-kill streak */
   G.comboN=(G.t-(G.comboT||-99)<3)?(G.comboN||0)+1:1;G.comboT=G.t;G.comboMul=1+Math.min(.5,G.comboN*.01); /* V28: chain kills inside 3s for up to +50% gold and XP */
   if(G.comboN%10===0&&G.comboN<=50)floatText(G.hero.x,G.hero.y-96,"COMBO x"+G.comboN,"#ffd24a");
   G.kills++;G.hitStop=Math.max(G.hitStop||0,e.boss?.12:.03);
   achCheck("kills",(SAVE.kills||0)+G.kills); /* BATCH 3 (B7) */
   questEvent("kill",e.boss);
+  expqKill(e); /* EXP29: Falling Word + side quests */
   if(tal("tithe")>0&&G.hero.hp>0)G.hero.hp=Math.min(G.hero.maxhp,G.hero.hp+tal("tithe"));
   var g=Math.round(irand(e.gold[0],e.gold[1])*(e.boss?1:(1+0.05*Math.min(40,(G.act||1)-1)))*zoneMod(G.area).gold*(1+tal("gold"))*(G.modGold||1)*(G.comboMul||1));G.goldRun+=g;
   var xpMul=(G.modXp||1)*(G.comboMul||1); /* FIX (Dec 18): this multiplier was computed but never applied — TREASURE's +50% XP did nothing */
@@ -2722,6 +3435,7 @@ function killEnemy(e){
     achCheck("gates",SAVE.gatesSealed); /* BATCH 3 (B7) */
     achCheck("depth",G.act); /* deepest gate reached this run */
     questBossSeal();
+    expqBoss(G.act); /* EXP29: main + side quest boss steps */
     saveCheckpoint();
     G.banner="GATE "+G.act+" SEALED — LOOT, THEN ENTER THE PORTAL";G.bannerT=3.5;
     SFX.level();
@@ -2951,7 +3665,7 @@ function tryDash(){
   }
 }
 function update(dt){
-  if(!G||G.paused)return;
+  if(!G||G.paused||QLOG.open||DIA)return; /* EXP29: quest log + dialogue pause the world */
   if(G.parts.length>MAXPARTS)G.parts.splice(0,G.parts.length-MAXPARTS); /* LEAD FIX: cap at the very top so it holds in every state (level-up screens return early below) */
   G.t+=dt;G.shake=Math.max(0,G.shake-dt*30);G.flash=Math.max(0,G.flash-dt*2);
   /* GFX PASS 1 (A): corpses age with the run clock in the update loop */
@@ -2965,6 +3679,14 @@ function update(dt){
   if(h.regen>0)h.hp=Math.min(h.maxhp,h.hp+h.regen*dt);
 
   updateDescent(dt); /* BATCH 2: the arrival timer runs even while movement is held */
+  /* EXP29: inkborn pools slow the hero and age out */
+  if(G.inkPools){
+    for(var ip=G.inkPools.length-1;ip>=0;ip--){var pl=G.inkPools[ip];pl.t+=dt;
+      if(pl.t>pl.life){G.inkPools.splice(ip,1);continue;}
+      var pdx=h.x-pl.x,pdy=h.y-pl.y;
+      if(pdx*pdx+pdy*pdy<pl.r*pl.r)h.inkSlow=0.45; else if(h.inkSlow===0.45)h.inkSlow=0;
+    }
+  }
   /* --- movement (touch joystick primary, WASD secondary) --- */
   var mx=0,my=0;
   var _lock=descentLocks(); /* BATCH 2 (item 2): input locked while the angel descends */
@@ -2974,6 +3696,7 @@ function update(dt){
        if(k["w"]||k["arrowup"])my-=1;if(k["s"]||k["arrowdown"])my+=1;}
   var ml=Math.sqrt(mx*mx+my*my);
   if(ml>1){mx/=ml;my/=ml;}
+  if(h.inkSlow){mx*=(1-h.inkSlow);my*=(1-h.inkSlow);} /* EXP29 ink pool slow */
   var zm=zoneMod(G.area);
   if(h.dashT>0){h.dashT-=dt;h.x+=h.vx*dt;h.y+=h.vy*dt;}
   if(h.swingT>0)h.swingT=Math.max(0,h.swingT-dt); /* B4 A1: melee swing flash timer */
@@ -3237,7 +3960,11 @@ var LEVEL_THEMES=[
   /* BATCH 3 (B5): three new biomes — a frozen reliquary, a poison bog, a void garden */
   {name:"The Frosted Reliquary",sky:["#16202e","#0c141f","#060b12"],tint:["rgba(180,220,255,.16)","rgba(140,190,240,.14)","rgba(40,70,110,.24)","rgba(220,240,255,.12)"],decor:"frost",neb:"rgba(180,220,255,.10)",fog:"rgba(200,230,255,.06)"},
   {name:"The Weeping Bog",sky:["#12210f","#0a1608","#050a04"],tint:["rgba(120,220,90,.16)","rgba(80,180,60,.14)","rgba(30,70,20,.26)","rgba(180,255,140,.10)"],decor:"bog",neb:"rgba(120,220,90,.10)",fog:"rgba(90,180,70,.05)"},
-  {name:"The Void Garden",sky:["#1c1430","#100a20","#080512"],tint:["rgba(196,140,255,.16)","rgba(120,80,220,.14)","rgba(40,20,80,.26)","rgba(220,190,255,.12)"],decor:"void",neb:"rgba(160,110,255,.12)",fog:"rgba(140,100,220,.05)"}
+  {name:"The Void Garden",sky:["#1c1430","#100a20","#080512"],tint:["rgba(196,140,255,.16)","rgba(120,80,220,.14)","rgba(40,20,80,.26)","rgba(220,190,255,.12)"],decor:"void",neb:"rgba(160,110,255,.12)",fog:"rgba(140,100,220,.05)"},
+  /* EXP29 ACT II (plan 4.1): gates 10-12. Vector skies in the existing painter idiom. */
+  {name:"The Inkfall",sky:["#0a0a1e","#10102c","#1a1a3a"],tint:["rgba(120,140,255,.14)","rgba(80,100,220,.12)","rgba(20,20,60,.28)","rgba(220,225,255,.10)"],decor:"inkfall",neb:"rgba(180,190,255,.10)",fog:"rgba(100,110,200,.05)"},
+  {name:"The Unsun",sky:["#050403","#0b0805","#12100a"],tint:["rgba(255,207,90,.15)","rgba(180,140,60,.12)","rgba(30,22,10,.28)","rgba(255,230,150,.10)"],decor:"unsun",neb:"rgba(255,207,90,.12)",fog:"rgba(120,90,40,.05)"},
+  {name:"The Margins",sky:["#101010","#1c1c1c","#262626"],tint:["rgba(255,255,255,.14)","rgba(220,220,220,.10)","rgba(40,40,40,.30)","rgba(255,255,255,.12)"],decor:"margins",neb:"rgba(255,255,255,.08)",fog:null}
 ];
 function levelTheme(){var a=G?(G.act||1):1;return LEVEL_THEMES[(a-1)%LEVEL_THEMES.length];}
 /* ---------- LANDMARKS: one big hero structure per gate, placed with intent (not scattered) ----------
@@ -3571,6 +4298,47 @@ function drawHazards(t,rcam){
 /* Decor per theme. (wx,wy) is the world anchor; r is a stable 0..1 random; i the index; t time. */
 function drawThemeDecor(th,r,i,t,zx,zy){
   var d=th.decor;
+  if(d==="inkfall"){ /* EXP29: rivers of black starlight pouring upward + white ink-streak nebula */
+    if(r<0.35){ /* upward-inking rivulet */
+      ctx.strokeStyle="rgba(160,170,255,"+(0.25+0.2*Math.sin(t*2+i))+")";ctx.lineWidth=2;
+      var h2=30+r*50;ctx.beginPath();ctx.moveTo(0,0);
+      for(var q2=0;q2<4;q2++){var sw2=Math.sin(t*1.2+i+q2)*6;ctx.lineTo(sw2,-q2*h2/4);}
+      ctx.stroke();
+    }else if(r<0.65){ /* white ink streak */
+      ctx.strokeStyle="rgba(240,240,255,.35)";ctx.lineWidth=1.4;ctx.lineCap="round";
+      var ln2=18+r*26;ctx.beginPath();ctx.moveTo(-ln2*.6,0);ctx.quadraticCurveTo(0,-4,ln2*.7,-2);ctx.stroke();
+    }else{ /* droplet cluster */
+      ctx.fillStyle="rgba(200,210,255,.5)";
+      for(var d2=0;d2<3;d2++){var dy2=((t*22+i*31+d2*17)%46);ctx.beginPath();ctx.arc(Math.sin(i+d2)*4,-dy2,1.4,0,7);ctx.fill();}
+    }
+    return;
+  }
+  if(d==="unsun"){ /* EXP29: eclipse disc centerpiece + corona on near-black */
+    if(r<0.3){ /* corona ray */
+      ctx.strokeStyle="rgba(255,207,90,"+(0.2+0.25*Math.abs(Math.sin(t+i)))+")";ctx.lineWidth=1.5;
+      ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(Math.cos(i)*14,Math.sin(i)*14);ctx.stroke();
+    }else if(r<0.6){ /* dark mote drifting to the black sun */
+      ctx.fillStyle="rgba(40,30,10,.8)";var my3=((t*10+i*13)%40);
+      ctx.beginPath();ctx.arc(Math.sin(i*3)*6,-my3,1.6,0,7);ctx.fill();
+    }else{ /* faint ring */
+      ctx.strokeStyle="rgba(255,207,90,.12)";ctx.lineWidth=1;
+      ctx.beginPath();ctx.arc(0,0,8+r*8,0,7);ctx.stroke();
+    }
+    return;
+  }
+  if(d==="margins"){ /* EXP29: blank page — thin line-art, minimal white-on-black geometry */
+    if(r<0.4){ /* ruled line */
+      ctx.strokeStyle="rgba(255,255,255,.16)";ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(-14,0);ctx.lineTo(14,0);ctx.stroke();
+    }else if(r<0.7){ /* a drawn box, line-art */
+      ctx.strokeStyle="rgba(255,255,255,.22)";ctx.lineWidth=1;
+      ctx.strokeRect(-6,-6,12,12);
+    }else{ /* blinking caret */
+      ctx.fillStyle="rgba(255,255,255,"+(Math.sin(t*4+i)>0?.5:.08)+")";
+      ctx.fillRect(-1,-6,2,12);
+    }
+    return;
+  }
   if(d==="choir"){drawChoirDecor(r,i,t,zx,zy);return;}
   if(d==="drowned"){ // sunken pillars, kelp fronds, bubbles, pale fish
     if(r<0.3){ctx.fillStyle="rgba(20,70,90,.9)";var ph=20+r*40;ctx.fillRect(-6,-ph,12,ph+4);
@@ -3724,7 +4492,8 @@ function softVignette(){
 }
 /* GFX A rev2: EN_COL toned to the dark-fantasy palette (auras, death bursts,
    corpses); the bright emissive accent now lives in EN_EYE only. */
-var EN_COL={husk:"#c8a850",skitter:"#d84ea8",brute:"#b04830",wisp:"#6cb8d8",shieldbearer:"#8892ac",bomber:"#b06030",hexer:"#a06ae8",spitter:"#3fae7c",charger:"#c43a28",summoner:"#2f8a76",sentinel:"#b08d54",weeper:"#a8c4dc",widow:"#e0462a",colossus:"#4a5568"};
+var EN_COL={husk:"#c8a850",skitter:"#d84ea8",brute:"#b04830",wisp:"#6cb8d8",shieldbearer:"#8892ac",bomber:"#b06030",hexer:"#a06ae8",spitter:"#3fae7c",charger:"#c43a28",summoner:"#2f8a76",sentinel:"#b08d54",weeper:"#a8c4dc",widow:"#e0462a",colossus:"#4a5568",
+  inkborn:"#5a5ac8",corvid:"#1c1440",blank:"#f2f2f2"}; /* EXP29 */
 var EN_EYE={husk:"#ffd700",skitter:"#ffffff",brute:"#ff3b3b",wisp:"#ffffff",shieldbearer:"#ffd700",bomber:"#ffe08a",hexer:"#ffffff",spitter:"#b8ffe0",charger:"#ffcf6a",summoner:"#aef0d8",sentinel:"#ff5040",weeper:"#ffffff",widow:"#ff8095",colossus:"#ffa040"};
 function carpetWeave(f,x,y,w,h,vert){
   f.save();f.beginPath();f.rect(x,y,w,h);f.clip();
@@ -3780,6 +4549,42 @@ function decorateFloor(f,d){
       lg.addColorStop(0,"rgba("+poolCol+",.10)");lg.addColorStop(.6,"rgba("+poolCol+",.04)");lg.addColorStop(1,"rgba(0,0,0,0)");
       f.fillStyle=lg;f.beginPath();f.ellipse(lx,ly,lr,lr*.62,hash1(lp)*3,0,7);f.fill();}
 }
+/* EXP29 ACT II floors (plan 4.1): painter-table entries, same 2400x1800 space */
+function paintInkfallFloor(f){
+  f.fillStyle="#0d0d22";f.fillRect(0,0,2400,1800);
+  /* upward starlight rivers: vertical soft-edged bands */
+  for(var i=0;i<7;i++){var x=120+i*330+hash1(i*3.3)*90;
+    var g=f.createLinearGradient(x,0,x+70,0);
+    g.addColorStop(0,"rgba(20,20,60,0)");g.addColorStop(.5,"rgba(90,100,220,.10)");g.addColorStop(1,"rgba(20,20,60,0)");
+    f.fillStyle=g;f.fillRect(x-40,0,160,1800);}
+  /* white ink smudges */
+  for(var s=0;s<90;s++){var sx=hash1(s*7.1)*2400,sy=hash1(s*3.7)*1800;
+    f.strokeStyle="rgba(230,235,255,"+(0.05+hash1(s)*0.1)+")";f.lineWidth=1+hash1(s*2)*2;
+    f.beginPath();f.moveTo(sx,sy);f.quadraticCurveTo(sx+30,sy+8,sx+64,sy+2);f.stroke();}
+}
+function paintUnsunFloor(f){
+  f.fillStyle="#0a0806";f.fillRect(0,0,2400,1800);
+  /* the black sun: a huge dark disc with a gold corona ring */
+  var cx2=1200,cy2=900;
+  var rg=f.createRadialGradient(cx2,cy2,300,cx2,cy2,900);
+  rg.addColorStop(0,"rgba(255,207,90,.05)");rg.addColorStop(1,"rgba(0,0,0,0)");
+  f.fillStyle=rg;f.fillRect(0,0,2400,1800);
+  f.fillStyle="#020202";f.beginPath();f.arc(cx2,cy2,260,0,7);f.fill();
+  f.strokeStyle="rgba(255,207,90,.5)";f.lineWidth=6;
+  f.beginPath();f.arc(cx2,cy2,266,0,7);f.stroke();
+  f.strokeStyle="rgba(255,207,90,.16)";f.lineWidth=2;
+  f.beginPath();f.arc(cx2,cy2,300,0,7);f.stroke();
+}
+function paintMarginsFloor(f){
+  f.fillStyle="#e8e8e8";f.fillRect(0,0,2400,1800); /* pale ground, void sky */
+  /* faint ruled lines like a blank page */
+  f.strokeStyle="rgba(120,120,140,.22)";f.lineWidth=2;
+  for(var y=100;y<1800;y+=90){f.beginPath();f.moveTo(80,y);f.lineTo(2320,y);f.stroke();}
+  /* the void margin: a black band at the world's edge */
+  var vg=f.createLinearGradient(0,0,0,120);
+  vg.addColorStop(0,"rgba(10,10,10,.55)");vg.addColorStop(1,"rgba(10,10,10,0)");
+  f.fillStyle=vg;f.fillRect(0,0,2400,120);
+}
 function floorFor(th){
   if(FLOOR_CACHE[th.decor])return FLOOR_CACHE[th.decor];
   /* B4 (E6): the floor canvas is now AWxAH; the biome painters keep their tuned
@@ -3789,7 +4594,9 @@ function floorFor(th){
   f.save();f.scale(AW/2400,AH/1800);
   /* BATCH 3 (B5): the three new biome floors join the painter table */
   var painter={choir:paintChoirFloor,drowned:paintDrownedFloor,gilded:paintGildedFloor,"static":paintStaticFloor,stair:paintStairFloor,source:paintSourceFloor,
-    frost:paintFrostFloor,bog:paintBogFloor,void:paintVoidFloor}[th.decor]||paintChoirFloor;
+    frost:paintFrostFloor,bog:paintBogFloor,void:paintVoidFloor,
+    /* EXP29 ACT II floors (vector, minimal cost): base wash + pattern */
+    inkfall:paintInkfallFloor,unsun:paintUnsunFloor,margins:paintMarginsFloor}[th.decor]||paintChoirFloor;
   painter(f);
   var _tx=FLOOR_TEX[th.decor];
   if(_tx){var _ts=256;for(var _y=0;_y<1800;_y+=_ts)for(var _x=0;_x<2400;_x+=_ts)f.drawImage(_tx,_x,_y,_ts,_ts);
@@ -6362,6 +7169,15 @@ function drawGradeFog(){ /* VIS27: per-biome grading wash + slow drifting fog - 
 function drawWorld(){
   var _bl=bleedOn(); /* world fills the whole phone screen, under the notch margins too */
   drawBackground();
+  if(G&&G.npcs&&G.cam)drawNPCs(G.cam); /* EXP29: villagers draw under everything HUD-ish */
+  if(G&&G.inkPools&&G.cam){ /* EXP29: inkborn pools */
+    ctx.save();
+    for(var ip=0;ip<G.inkPools.length;ip++){var pl=G.inkPools[ip];
+      var a=(1-pl.t/pl.life)*0.4;
+      ctx.fillStyle="rgba(40,40,110,"+a+")";
+      ctx.beginPath();ctx.arc(pl.x-G.cam.x,pl.y-G.cam.y,pl.r,0,7);ctx.fill();}
+    ctx.restore();
+  }
   /* screen-space vignette overlay removed: it dulled the whole view and the HUD */
   ctx.save();ctx.translate(-G.cam.x,-G.cam.y);
   var h=G.hero;
@@ -6760,6 +7576,9 @@ function hexA(hex,a){
    rising sparkles. legendary: full beacon, biggest icon, bright name. Epic and legendary also get an edge arrow
    when they are off-screen (drawLootArrows). */
 function lootBack(it){
+  /* accept29 fix: quest token objects have no tierIdx/col; the rarity beam math
+     then produces NaN and createLinearGradient throws. Tokens draw via drawLoot only. */
+  if(it.token)return;
   var t=it.tierIdx,col=it.col,T=it.t,x=it.x,y=it.y;
   if(it.slot==="gem"){
     var bg=ctx.createLinearGradient(x,y-46,x,y+10);bg.addColorStop(0,"rgba(0,0,0,0)");bg.addColorStop(1,hexA(col,.3+t*.1));
@@ -6945,6 +7764,17 @@ function drawLootIcon(x,y,it,sc){
   if(it.unique){ctx.strokeStyle="rgba(255,255,255,.9)";ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,0,15,0,7);ctx.stroke();
     ctx.strokeStyle="rgba(255,138,216,.7)";ctx.beginPath();ctx.arc(0,0,17.5,0,7);ctx.stroke();}
   ctx.shadowColor=it.col;ctx.shadowBlur=8+it.tierIdx*4;
+  if(it.token){ /* accept29: quest token shard, distinct from gear tiles (legacy-safe) */
+    var tc=it.col||((typeof TOKEN_ITEMS!=='undefined'&&TOKEN_ITEMS[it.token]&&TOKEN_ITEMS[it.token].col)||'#ffd700');
+    ctx.shadowColor=tc;ctx.shadowBlur=10;ctx.fillStyle=tc;ctx.save();ctx.rotate(Math.PI/4);ctx.fillRect(-7,-7,14,14);ctx.restore();
+    ctx.fillStyle="rgba(255,255,255,.6)";ctx.save();ctx.rotate(Math.PI/4);ctx.fillRect(-7,-7,14,5);ctx.restore();
+    ctx.strokeStyle="rgba(8,4,16,.9)";ctx.lineWidth=2;ctx.save();ctx.rotate(Math.PI/4);ctx.strokeRect(-7,-7,14,14);ctx.restore();
+    ctx.shadowBlur=0;ctx.restore();return;}
+  if(it.slot==="token"){
+    ctx.fillStyle=it.col;ctx.save();ctx.rotate(Math.PI/4);ctx.fillRect(-7,-7,14,14);ctx.restore();
+    ctx.fillStyle="rgba(255,255,255,.6)";ctx.save();ctx.rotate(Math.PI/4);ctx.fillRect(-7,-7,14,5);ctx.restore();
+    ctx.strokeStyle="rgba(8,4,16,.9)";ctx.lineWidth=2;ctx.save();ctx.rotate(Math.PI/4);ctx.strokeRect(-7,-7,14,14);ctx.restore();
+    ctx.shadowBlur=0;ctx.restore();return;}
   if(it.slot==="helm"||it.slot==="boots"||it.slot==="ring"||it.slot==="amulet"||it.slot==="weapon"||it.slot==="chest"){ctx.shadowBlur=0;drawGearTile(it);ctx.save();ctx.beginPath();ctx.rect(-16,-16,32,32);ctx.clip();ctx.scale(.7,.7);drawGearArt(it,1);ctx.restore();drawGearTileTop(it);}
   else if(it.slot==="helm"){ctx.fillStyle=it.col;ctx.beginPath();ctx.arc(0,0,9,Math.PI,0);ctx.lineTo(9,6);ctx.lineTo(-9,6);ctx.closePath();ctx.fill();ctx.fillStyle=shade(it.col,-50);ctx.fillRect(-7,2,14,3);ctx.fillStyle=shade(it.col,40);ctx.fillRect(-1,-10,2,8);}
   else if(it.slot==="boots"){ctx.fillStyle=it.col;ctx.fillRect(-6,-8,7,12);ctx.fillRect(-6,2,13,6);ctx.fillStyle=shade(it.col,-50);ctx.fillRect(-6,6,13,2);}
@@ -8444,7 +9274,7 @@ var HELP_SECTIONS=[
  ["PORTAL","After each sealed gate a portal rises. Step through to PREP: character, bag, gems and the craft bench. CONTINUE starts the next gate, where you descend as an angel in a shaft of light."],
  ["LOOT","Dead foes drop gear. Walk over it to bag it. A green UPGRADE tag means it beats what you wear. Nothing is worn for you: open CHARACTER and tap EQUIP."],
  ["CHARACTER","Six gear slots: weapon, helm, chest, boots, ring and amulet. Gear has sockets; drop gems into them for extra stats."],
- ["CONTROLS","Touch: drag the left side to move, hold the big button to fire, tap the skill buttons. PC: WASD move, mouse aim, Space fire, Shift dash, C character, P pause, M sound."],
+ ["CONTROLS","Touch: drag the left side to move, hold the big button to fire, tap the skill buttons. PC: WASD move, mouse aim, Space fire, Shift dash, C character, J quest log, P pause, M sound."],
  ["STORY","Seal gates to unlock the Chronicle chapter by chapter. No real money: everything is earned in play."]];
 function drawHelpLand(){
   drawBackground();screenTitle("HOW TO PLAY");drawBack("\u2190 BACK");
@@ -8785,6 +9615,13 @@ cv.addEventListener("touchstart",function(e){
   for(var i=0;i<e.changedTouches.length;i++){
     var p=toLogical(e.changedTouches[i]);
     if(STATE==="play"){
+      if(QLOG.open){if(questLogTap(p))continue;} /* EXP29 */
+      if(DIA){if(diaTap(p))continue;} /* EXP29: dialogue swallows taps while open */
+      if(!G.paused&&!QLOG.open){
+        var npc0=npcHit(p);
+        if(npc0){npcTalk(npc0.id);continue;}
+      }
+      if(questLogTapBtn(p))continue;
       if(G.paused){if(pauseIconHit(p)){G.paused=false;continue;}handlePauseTap(p);continue;}
       if(LAND){
         /* LANDSCAPE: pause/bag top-right, skills in the Diablo arc, joystick left third.
@@ -8835,13 +9672,20 @@ cv.addEventListener("touchend",function(e){ /* BATCH 3 (B7): achievements drag e
   if(STATE==="achievements")achDragEnd();
 },{passive:false});
 cv.addEventListener("mousedown",function(e){
-  e.preventDefault();ac();
+  e.preventDefault();ac();musInit(); /* EXP29: buses build on first user gesture */
   var p=toLogical(e);
   tapFx(p); /* BATCH 5 (S4) */
   if(STATE==="shop"){shopDragStart(p);}
   if(STATE==="achievements"){achDragStart(p);} /* BATCH 3 (B7) */
   if(!G){handleTap(p);return;}
   if(STATE==="play"){
+    if(QLOG.open){if(questLogTap(p))return;} /* EXP29 */
+    if(DIA){if(diaTap(p))return;} /* EXP29 */
+    if(!G.paused&&!QLOG.open){
+      var npc0=npcHit(p);
+      if(npc0){npcTalk(npc0.id);return;}
+    }
+    if(questLogTapBtn(p))return;
     if(G.paused){if(pauseIconHit(p)){G.paused=false;return;}handlePauseTap(p);return;}
     if(LAND){
       var miY3=(G.layoutName||G.hazardName)?188:128;
@@ -8921,6 +9765,7 @@ window.addEventListener("keydown",function(e){
     if(k==="shift"&&!e.repeat){var kk=G.keys,mx2=(kk["d"]||kk["arrowright"]?1:0)-(kk["a"]||kk["arrowleft"]?1:0),my2=(kk["s"]||kk["arrowdown"]?1:0)-(kk["w"]||kk["arrowup"]?1:0);G.holdDash=(mx2||my2)?{x:mx2,y:my2}:null;tryDash();}
     if(k===" ")G.fireTouch=true;
     if(k==="q"&&!e.repeat)castAbility(ABIL_IDS[0]); /* DEC26: Q always casts ability slot 1 */
+    if(k==="j"&&!e.repeat)questLogToggle(); /* EXP29: J toggles the quest log */
     if(k==="h"&&!e.repeat){drinkPotion();} /* DEC26: the potion has its own key */
     if(k==="e"&&!e.repeat)castAbility(ABIL_IDS[1]);
     if(k==="r"&&!e.repeat)castAbility(ABIL_IDS[2]);
@@ -8947,7 +9792,12 @@ window.addEventListener("keyup",function(e){
   if(k===" ")G.fireTouch=false;
 });
 document.addEventListener("visibilitychange",function(){
-  if(document.hidden&&G&&STATE==="play")G.paused=true;
+  if(document.hidden){ /* EXP29 (plan 3.4): suspend the ctx on hide — no glitch on tab switch */
+    if(G&&STATE==="play")G.paused=true;
+    try{if(AC&&AC.state==="running")AC.suspend();}catch(e){}
+  }else{
+    try{if(AC&&AC.state==="suspended")AC.resume();}catch(e){}
+  }
 });
 window.addEventListener("blur",function(){if(G&&STATE==="play")G.paused=true;});
 
@@ -9141,7 +9991,10 @@ function frame(now){
   ctx.setTransform(dpr*scale,0,0,dpr*scale,dpr*offX,dpr*offY);
   if(STATE==="play"||STATE==="levelup"){
     if(STATE==="play"){if(G&&G.hitStop>0){G.hitStop-=dt;update(dt*.12);}else update(dt);}
+    if(STATE==="play"){musTick(dt);if(!frame.mcp||now-frame.mcp>1000){frame.mcp=now;musCombatPoll();}} /* EXP29 */
     drawWorld();drawHUD();drawCombo();
+    drawQuestToasts(dt);if(QLOG.open)drawQuestLog(); /* EXP29 */
+    if(DIA&&STATE==="play")drawDialogue(); /* EXP29 */
     if(STATE==="levelup")drawLevelUp();
   }else if(STATE==="lobby")drawLobby();
   else if(STATE==="shop")drawShop();else if(STATE==="gemshop"){if(IOS_BUILD||!PAYMENTS_ON){STATE="shop";}else drawGemShop();}
