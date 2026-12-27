@@ -59,7 +59,7 @@ button{font-family:inherit;cursor:pointer}
     "\u2665":"heart","\u2600":"halo","\u27a4":"dash","\u271a":"cross","\u2727":"crit","\u27eb":"chev","\u00bb":"chev",
     "\u273f":"bloom","\u25b2":"up","\u25bd":"downo","\u25bc":"down","\u25b6":"play","\u275a":"bar","\u2190":"left",
     "\u2192":"right","\u25c6":"gem","\u25c9":"coin","\u2605":"star","\u25cf":"dot","\u2713":"check","\u21bb":"redo",
-    "\u2692":"hammer","\u2666":"shard","\u27f3":"redo"};
+    "\u2692":"hammer","\u2666":"shard","\u27f3":"redo","\u25c0":"prev","\u2663":"shard"};
   var RX=new RegExp("("+Object.keys(MAP).map(function(k){return k;}).join("|")+")");
   var _ft=CanvasRenderingContext2D.prototype.fillText;
   function poly(g,pts){g.beginPath();g.moveTo(pts[0],pts[1]);for(var i=2;i<pts.length;i+=2)g.lineTo(pts[i],pts[i+1]);g.closePath();}
@@ -108,6 +108,7 @@ button{font-family:inherit;cursor:pointer}
     case "down": poly(g,[0,8,9,-7,-9,-7]);g.fill();break;
     case "downo": g.lineWidth=2.2;poly(g,[0,7,8,-6,-8,-6]);g.stroke();break;
     case "play": poly(g,[-6,-9,9,0,-6,9]);g.fill();break;
+    case "prev": poly(g,[6,-9,-9,0,6,9]);g.fill();break;
     case "bar": g.fillRect(-4,-8.5,8,17);break;
     case "left":
       g.lineWidth=2.6;ln(g,8,0,-8,0);g.beginPath();g.moveTo(-1.5,-6.5);g.lineTo(-8,0);g.lineTo(-1.5,6.5);g.stroke();break;
@@ -1564,7 +1565,7 @@ function talById(id){for(var i=0;i<TALENTS.length;i++)if(TALENTS[i].id===id)retu
 function talRank(id){return Math.min((talById(id)||{max:0}).max,Math.max(0,(SAVE.talents&&SAVE.talents[id])|0));}
 function tal(fx){var v=0;for(var i=0;i<TALENTS.length;i++)if(TALENTS[i].fx===fx)v+=talRank(TALENTS[i].id)*TALENTS[i].per;return v;}
 function talUnlocked(t){return !t.req||talRank(t.req[0])>=t.req[1];}
-function talCost(t){var r=talRank(t.id);return t.cost*(r+1)*(r>=5?4:1);} /* ranks 6-8 cost 4x: the late-game gold sink */
+function talCost(t){var r=talRank(t.id);return Math.round(t.cost*Math.pow(r+1,2.5)*(r>=4?3:1)/10)*10;} /* V28: steep curve - maxing the whole tree now costs ~3.5M gold (was 416k, done in about an hour) */
 function talBuy(t){
   if(!talUnlocked(t)||talRank(t.id)>=t.max||SAVE.gold<talCost(t)){SFX.deny();return false;}
   SAVE.gold-=talCost(t);SAVE.talents[t.id]=talRank(t.id)+1;saveWrite();SFX.buy();
@@ -2611,13 +2612,26 @@ function drawQuestTrackerRaw(){
   ctx.fillText(s.label+"  ("+Math.min(have,s.n)+"/"+s.n+")",x+2,y+16);
   ornBar(x+2,y+24,222,6,Math.min(1,have/s.n),"#ffd700",3); /* B6C */
 }
+function drawCombo(){
+  if(!G||!G.comboN||G.comboN<2)return;var left=3-(G.t-G.comboT);if(left<=0)return;
+  var pct=Math.round((G.comboMul-1)*100),cx=W/2,cy=LAND?100:150,k=Math.min(1,left/3),sc=1+Math.max(0,.25-(G.t-G.comboT)*1.2);
+  ctx.save();ctx.translate(cx,cy);ctx.scale(sc,sc);
+  ctx.textAlign="center";ctx.textBaseline="middle";ctx.font=UF(20,true);ctx.lineJoin="round";
+  ctx.strokeStyle="rgba(8,4,18,.95)";ctx.lineWidth=6;ctx.strokeText("COMBO x"+G.comboN,0,0);
+  ctx.fillStyle=G.comboN>=30?"#ff9d4d":(G.comboN>=15?"#ffd24a":"#e8dff5");ctx.fillText("COMBO x"+G.comboN,0,0);
+  ctx.font=UF(11,true);ctx.strokeText("+"+pct+"% gold and XP",0,Math.round(22/Math.max(.3,scale)));ctx.fillStyle="#9dffb5";ctx.fillText("+"+pct+"% gold and XP",0,Math.round(22/Math.max(.3,scale)));
+  var bw=160,by=Math.round(40/Math.max(.3,scale));ctx.fillStyle="rgba(10,6,22,.8)";rrect(-bw/2,by,bw,7,3);ctx.fill();ctx.fillStyle=k>.35?"#ffd24a":"#ff5a4d";rrect(-bw/2,by,Math.max(5,bw*k),7,3);ctx.fill();
+  ctx.restore();ctx.textBaseline="alphabetic";
+}
 function killEnemy(e){
+  G.comboN=(G.t-(G.comboT||-99)<3)?(G.comboN||0)+1:1;G.comboT=G.t;G.comboMul=1+Math.min(.5,G.comboN*.01); /* V28: chain kills inside 3s for up to +50% gold and XP */
+  if(G.comboN%10===0&&G.comboN<=50)floatText(G.hero.x,G.hero.y-96,"COMBO x"+G.comboN,"#ffd24a");
   G.kills++;G.hitStop=Math.max(G.hitStop||0,e.boss?.12:.03);
   achCheck("kills",(SAVE.kills||0)+G.kills); /* BATCH 3 (B7) */
   questEvent("kill",e.boss);
   if(tal("tithe")>0&&G.hero.hp>0)G.hero.hp=Math.min(G.hero.maxhp,G.hero.hp+tal("tithe"));
-  var g=Math.round(irand(e.gold[0],e.gold[1])*(e.boss?1:(1+0.05*Math.min(40,(G.act||1)-1)))*zoneMod(G.area).gold*(1+tal("gold"))*(G.modGold||1));G.goldRun+=g;
-  var xpMul=(G.modXp||1); /* FIX (Dec 18): this multiplier was computed but never applied — TREASURE's +50% XP did nothing */
+  var g=Math.round(irand(e.gold[0],e.gold[1])*(e.boss?1:(1+0.05*Math.min(40,(G.act||1)-1)))*zoneMod(G.area).gold*(1+tal("gold"))*(G.modGold||1)*(G.comboMul||1));G.goldRun+=g;
+  var xpMul=(G.modXp||1)*(G.comboMul||1); /* FIX (Dec 18): this multiplier was computed but never applied — TREASURE's +50% XP did nothing */
   burst(e.x,e.y,e.boss?"#ffd700":"#c4b5fd",e.boss?40:16);G.fx.push({k:"ring",x:e.x,y:e.y,r:e.boss?150:e.r*3.2,t:0,life:e.boss?.5:.28,col:EN_COL[e.type]||"#c4b5fd"});G.fx.push({k:"spark",x:e.x,y:e.y,a:rand(0,6.28),t:0,life:.3,col:"#ffffff",n:e.boss?16:8,all:1});
   /* BATCH 5 (S1): death burst tuned per enemy kind — colour + shape, cheap capped particles */
   if(!e.boss&&G.parts.length<MAXPARTS){var dcol=EN_COL[e.type]||"#c4b5fd";
@@ -7739,8 +7753,10 @@ function craftPages(){
 function drawCraftPager(){ /* V28: real PREV / NEXT buttons - there was only a page counter before, so pages could never be switched */
   var pages=craftPages();if(pages<2)return;
   var R=craftPagerRects(),canP=CRAFT.page>0,canN=CRAFT.page<pages-1;
-  mBtn(R.prev.x,R.prev.y,R.prev.w,R.prev.h,"\u25c0 PREV",{fill:canP?"#6d28d9":"rgba(60,40,90,.5)",stroke:canP?"#ffd700":"#4a3a5f",col:canP?"#fff":"#8b7bb8",size:13});
-  mBtn(R.next.x,R.next.y,R.next.w,R.next.h,"NEXT \u25b6",{fill:canN?"#6d28d9":"rgba(60,40,90,.5)",stroke:canN?"#ffd700":"#4a3a5f",col:canN?"#fff":"#8b7bb8",size:13});
+  mBtn(R.prev.x,R.prev.y,R.prev.w,R.prev.h,"PREV",{fill:canP?"#6d28d9":"rgba(60,40,90,.5)",stroke:canP?"#ffd700":"#4a3a5f",col:canP?"#fff":"#8b7bb8",size:13});
+  mBtn(R.next.x,R.next.y,R.next.w,R.next.h,"NEXT",{fill:canN?"#6d28d9":"rgba(60,40,90,.5)",stroke:canN?"#ffd700":"#4a3a5f",col:canN?"#fff":"#8b7bb8",size:13});
+  {var tk=Math.min(R.prev.h*.22,12);ctx.fillStyle=canP?"#fff":"#8b7bb8";ctx.beginPath();ctx.moveTo(R.prev.x+22+tk*.7,R.prev.y+R.prev.h/2-tk);ctx.lineTo(R.prev.x+22-tk*.7,R.prev.y+R.prev.h/2);ctx.lineTo(R.prev.x+22+tk*.7,R.prev.y+R.prev.h/2+tk);ctx.closePath();ctx.fill();
+   ctx.fillStyle=canN?"#fff":"#8b7bb8";var nx=R.next.x+R.next.w-22;ctx.beginPath();ctx.moveTo(nx-tk*.7,R.next.y+R.next.h/2-tk);ctx.lineTo(nx+tk*.7,R.next.y+R.next.h/2);ctx.lineTo(nx-tk*.7,R.next.y+R.next.h/2+tk);ctx.closePath();ctx.fill();}
   ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#d8ccf0";ctx.font=UF(13,true);ctx.fillText((CRAFT.page+1)+" / "+pages,W/2,R.ty);ctx.textBaseline="alphabetic";
 }
 function craftLay(){
@@ -9002,7 +9018,7 @@ function frame(now){
   ctx.setTransform(dpr*scale,0,0,dpr*scale,dpr*offX,dpr*offY);
   if(STATE==="play"||STATE==="levelup"){
     if(STATE==="play"){if(G&&G.hitStop>0){G.hitStop-=dt;update(dt*.12);}else update(dt);}
-    drawWorld();drawHUD();
+    drawWorld();drawHUD();drawCombo();
     if(STATE==="levelup")drawLevelUp();
   }else if(STATE==="lobby")drawLobby();
   else if(STATE==="shop")drawShop();else if(STATE==="gemshop"){if(IOS_BUILD||!PAYMENTS_ON){STATE="shop";}else drawGemShop();}
