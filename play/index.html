@@ -3390,10 +3390,12 @@ var BOSS_STYLES=[
   {name:"Pale Seraph",   col:"#dfe8f2",trim:"#ff4d6a",shape:"seraph",  atk:"feathers",desc:"Broken seraph, feather volleys"},
   {name:"Choir of Nails",col:"#3a3a44",trim:"#dcdcff",shape:"nails",   atk:"nails",  desc:"Spike crown, radial nail bursts"},
   /* EXP29 ACT II (plan 4.2): THE ENDLINE — gate 12, two phases */
-  {name:"The Endline",   col:"#0a0a0a",trim:"#ffffff",shape:"endline", atk:"endline",desc:"Armored serif-figure, quill-lance"}
+  {name:"The Endline",   col:"#0a0a0a",trim:"#ffffff",shape:"endline", atk:"endline",desc:"Armored serif-figure, quill-lance"},
+  /* BATCH F PART 2: THE REDACTOR — gate 14, two phases (kept last; spawnBoss indexes it explicitly) */
+  {name:"The Redactor",  col:"#0b0b0e",trim:"#d8dce6",shape:"redactor",atk:"redactor",desc:"Stacked black bars, one pale eye-slit, ruler"}
 ];
 function spawnBoss(){
-  G.bossSpawned=true;SFX.bossRoar(G.act===12?1:0); /* EXP30: unique roar for THE ENDLINE */
+  G.bossSpawned=true;SFX.bossRoar((G.act===12||G.act===14)?1:0); /* EXP30: unique roar for THE ENDLINE */
   G.bossIntro=1.0; /* BATCH 5 (S1): entrance flourish — expanding rings, a shock, shake */
   G.shake=Math.max(G.shake||0,10);
   if(perm("revival")>0)G.reviveLeft+=perm("revival"); /* BATCH 2 item 4: Second Advent */
@@ -3402,8 +3404,10 @@ function spawnBoss(){
      1.30x per gate capped at 150x (142,500 HP), which lands exactly where hero power
      saturates; damage 1.05x/gate capped at 2.2x. Boss XP/gold follow the enemy XP curve. */
   var a=G.act||1,m=Math.min(150,Math.pow(1.30,a-1)),dm=Math.min(2.2,Math.pow(1.05,a-1)),mx=Math.min(25,Math.pow(1.22,a-1));
-  var bsi=(a-1)%BOSS_STYLES.length;
-  if(a===12)bsi=BOSS_STYLES.length-1; /* EXP29: gate 12 is always THE ENDLINE */
+  var _nreg=BOSS_STYLES.length-1; /* BATCH F: the Redactor sits after the regular cycle, so the old cycle length is unchanged */
+  var bsi=(a-1)%_nreg;
+  if(a===12)bsi=_nreg-1; /* EXP29: gate 12 is always THE ENDLINE */
+  if(a===14)bsi=_nreg; /* BATCH F: gate 14 is always THE REDACTOR */
   var bs=BOSS_STYLES[bsi];
   G.banner=a===1?"THE "+bs.name.toUpperCase()+" AWAKENS":"GATE "+a+" — "+bs.name.toUpperCase()+" STIRS";G.bannerT=3;
   G.enemies.push({type:"boss",bcol:bs.col,btrim:bs.trim,bname:bs.name,shape:bs.shape,atk:bs.atk,x:G.hero.x,y:G.hero.y-320,r:38+Math.min(16,a*2),hp:Math.round(950*m),maxhp:Math.round(950*m),sp:52+a*3,dmg:Math.round((22+a*4)*dm),xp:Math.round(40*Math.min(14,mx)*(1+a*0.5)),gold:[60+a*30,100+a*45], /* DEC26 balance: was 100*mx*a xp and 120-200*mx*a gold (about 80k gold per boss at gate 20) */
@@ -3510,6 +3514,8 @@ function bossAttack(e,h,d,a,dt){
       }
       if(en.t>2.0)e.endline=null;
     }
+  }else if(e.atk==="redactor"){ /* BATCH F: THE REDACTOR */
+    return redactorAI(e,h,d,a,dt);
   }else if(e.atk==="nails"){ // BATCH 3 (B3): Choir of Nails — spikes raise in a telegraph ring, then fire outward
     if(e.atkT<=0){e.atkT=3.4;e.nails={t:0,n:0};}
     if(e.nails){e.nails.t+=dt;
@@ -3521,6 +3527,154 @@ function bossAttack(e,h,d,a,dt){
   }
   return false;
 }
+/* ===== BATCH F PART 2: THE REDACTOR (gate 14) =====
+   Phase 1 (>50%): strike-through line (700ms draw, then a black bar slams along it), ruler sweep
+   (160deg arc, 500ms wind-up, 1.2s recovery), 2 Censors at 70%.
+   Phase 2 (<50%): kneels 2s (safe), arena bars invert; crossed strike-through; blackout rain
+   (3 waves, a dot for 500ms before each short bar); at 25% telegraphs and cadence -20% (never under 400ms).
+   Every telegraph is a drawn line / dot / wedge. Damage is geometric (no bullets). */
+function redTel(e,base){var t=Math.max(0.4,base*(e.rage?0.8:1));(e.telLog=e.telLog||[]).push(Math.round(t*1000));if(e.telLog.length>80)e.telLog.shift();return t;}
+function redSummon(e,n){ /* 2 Censors at 70% (falls back to a ranged archetype until the Censor foe is registered) */
+  var ty=ETYPES.censor?"censor":"spitter";
+  for(var i=0;i<n;i++){var b=mkFoeRaw(ty,e.x+(i?150:-150),e.y+rand(-60,60));if(b){b.warp=0.6;G.enemies.push(b);}}
+  e.summoned=(e.summoned||0)+n;
+  floatText(e.x,e.y-e.r-30,"STRUCK FROM THE RECORD","#d8dce6");burst(e.x,e.y,"#d8dce6",12,150);
+}
+function redMarks(rd,k,x,y,tel,hit){rd.m.push({k:k,x:x,y:y,t0:rd.t,tel:tel,hit:hit,hurt:0,fx:0});}
+function redactorAI(e,h,d,a,dt){
+  e.ang+=dt*0.4;
+  if(!e.sum1&&e.hp<e.maxhp*0.7){e.sum1=1;redSummon(e,2);}
+  var ph2=e.hp<e.maxhp*0.5;
+  if(ph2&&!e.p2){ /* transition: kneel 2s (safe damage window); the bars invert when he rises */
+    e.p2=1;e.kneel=2.0;e.rd=null;e.atkT=2.4;SFX.bossRoar(2);return true;
+  }
+  if(e.kneel>0){
+    e.kneel-=dt;
+    if(e.kneel<=0){e.kneel=0;e.inv=1;G.shake=Math.max(G.shake||0,8);G.fx.push({k:"ring",x:e.x,y:e.y,r:260,t:0,life:.5,col:"#d8dce6"});}
+    return true;
+  }
+  if(!e.rage&&e.hp<e.maxhp*0.25)e.rage=1; /* 25%: timers -20% */
+  var cad=e.rage?0.8:1;
+  if(!e.rd&&e.atkT<=0){
+    var pk;
+    if(!ph2){pk=(e.lastPk!=="strike"&&(e.lastPk==="sweep"||Math.random()<0.5))?"strike":"sweep";}
+    else{pk=(e.lastPk!=="cross"&&(e.lastPk==="rain"||Math.random()<0.5))?"cross":"rain";}
+    e.lastPk=pk;
+    var rd={k:pk,t:0,m:[],nw:0,a:a};
+    if(pk==="strike"){rd.tel=redTel(e,0.7);rd.hit=0.18;rd.end=rd.tel+rd.hit;redMarks(rd,"h",h.x,h.y,rd.tel,rd.hit);}
+    else if(pk==="sweep"){rd.tel=redTel(e,0.5);rd.hit=0.25;rd.end=rd.tel+rd.hit+1.2;} /* 1.2s recovery = damage window */
+    else if(pk==="cross"){rd.tel=redTel(e,0.7);rd.hit=0.18;rd.end=rd.tel+rd.hit;redMarks(rd,"h",h.x,h.y,rd.tel,rd.hit);redMarks(rd,"v",h.x,h.y,rd.tel,rd.hit);}
+    else{rd.tel=redTel(e,0.5);rd.hit=0.2;rd.end=0.55*2+rd.tel+rd.hit;}
+    e.rd=rd;
+  }
+  var rd2=e.rd;
+  if(rd2){
+    rd2.t+=dt;
+    if(rd2.k==="rain"&&rd2.nw<3&&rd2.t>=rd2.nw*0.55){ /* a new wave: 4 dots, the first right on the hero */
+      for(var w=0;w<4;w++){
+        var rx=w?h.x+rand(-170,170):h.x+rand(-16,16),ry=w?h.y+rand(-110,110):h.y;
+        redMarks(rd2,"b",rx,ry,rd2.tel,rd2.hit);
+      }
+      rd2.nw++;
+    }
+    for(var i=0;i<rd2.m.length;i++){
+      var m=rd2.m[i],tt=rd2.t-m.t0;
+      if(tt>=m.tel&&tt<m.tel+m.hit){
+        if(!m.fx){m.fx=1;G.shake=Math.max(G.shake||0,m.k==="b"?2:5);}
+        if(!m.hurt){
+          var hit=false;
+          if(m.k==="h")hit=Math.abs(h.y-m.y)<15+h.r*0.6;
+          else if(m.k==="v")hit=Math.abs(h.x-m.x)<15+h.r*0.6;
+          else hit=Math.abs(h.x-m.x)<14+h.r*0.6&&Math.abs(h.y-m.y)<110;
+          if(hit){m.hurt=1;hurtHero(e.dmg*(m.k==="b"?0.8:1));}
+        }
+      }
+    }
+    if(rd2.k==="sweep"&&rd2.t>=rd2.tel&&!rd2.fired){
+      rd2.fired=1;G.shake=Math.max(G.shake||0,7);
+      var dd=Math.sqrt((h.x-e.x)*(h.x-e.x)+(h.y-e.y)*(h.y-e.y));
+      var da=Math.atan2(Math.sin(Math.atan2(h.y-e.y,h.x-e.x)-rd2.a),Math.cos(Math.atan2(h.y-e.y,h.x-e.x)-rd2.a));
+      if(dd<e.r+150+h.r&&Math.abs(da)<=1.396)hurtHero(e.dmg*1.1); /* 160 degree arc */
+    }
+    if(rd2.t>=rd2.end){e.rd=null;e.atkT=(ph2?2.0:2.5)*cad;}
+  }
+  return !!(e.rd&&e.rd.k==="sweep"); /* planted while the ruler swings and recovers; otherwise he keeps walking */
+}
+function drawRedactorBody(e,flash){
+  var r=e.r,rd=e.rd,kn=e.kneel>0,rec=!!(rd&&rd.k==="sweep"&&rd.t>=rd.tel+rd.hit),cw=flash?"#fff":"#0b0b0e";
+  /* the arena bars: dark slabs in phase 1, inverted to pale slabs in phase 2 (world-locked rows, 7 plain rects) */
+  var rowY=Math.round(e.y/120)*120-e.y;
+  ctx.fillStyle=e.inv?"rgba(225,228,238,.20)":"rgba(0,0,0,.34)";
+  if(kn&&Math.floor(e.kneel*8)%2)ctx.fillStyle="rgba(225,228,238,.14)";
+  for(var bi=-3;bi<=3;bi++)ctx.fillRect(-W,rowY+bi*120-8,W*2,16);
+  /* strike / cross / rain marks */
+  if(rd){
+    for(var i=0;i<rd.m.length;i++){
+      var m=rd.m[i],tt=rd.t-m.t0,ax=m.x-e.x,ay=m.y-e.y;
+      if(tt<m.tel){ /* telegraph: a line that draws itself (h/v) or a small dot (b) */
+        var p=Math.min(1,tt/m.tel),pa=0.55+0.35*Math.abs(Math.sin(tt*14));
+        if(m.k==="b"){
+          ctx.fillStyle="rgba(0,0,0,.55)";ctx.beginPath();ctx.arc(ax,ay,9,0,7);ctx.fill();
+          ctx.fillStyle="rgba(240,243,250,"+pa+")";ctx.beginPath();ctx.arc(ax,ay,5+3*p,0,7);ctx.fill();
+        }else{
+          var hl=m.k==="h",half=(hl?520:300)*p;
+          ctx.lineCap="butt";
+          ctx.strokeStyle="rgba(0,0,0,.45)";ctx.lineWidth=9;ctx.beginPath();
+          if(hl){ctx.moveTo(ax-half,ay);ctx.lineTo(ax+half,ay);}else{ctx.moveTo(ax,ay-half);ctx.lineTo(ax,ay+half);}ctx.stroke();
+          ctx.strokeStyle="rgba(240,243,250,"+pa+")";ctx.lineWidth=3.5;ctx.beginPath();
+          if(hl){ctx.moveTo(ax-half,ay);ctx.lineTo(ax+half,ay);}else{ctx.moveTo(ax,ay-half);ctx.lineTo(ax,ay+half);}ctx.stroke();
+        }
+      }else if(tt<m.tel+m.hit){ /* the slam: a solid black bar with pale edges */
+        var k2=1-(tt-m.tel)/m.hit;ctx.globalAlpha=0.55+0.45*k2;
+        if(m.k==="b"){
+          ctx.fillStyle="#050507";ctx.fillRect(ax-16,ay-110,32,220);
+          ctx.fillStyle="rgba(240,243,250,.9)";ctx.fillRect(ax-16,ay-110,2.5,220);ctx.fillRect(ax+13.5,ay-110,2.5,220);
+        }else if(m.k==="h"){
+          ctx.fillStyle="#050507";ctx.fillRect(ax-560,ay-15,1120,30);
+          ctx.fillStyle="rgba(240,243,250,.9)";ctx.fillRect(ax-560,ay-15,1120,2.5);ctx.fillRect(ax-560,ay+12.5,1120,2.5);
+        }else{
+          ctx.fillStyle="#050507";ctx.fillRect(ax-15,ay-320,30,640);
+          ctx.fillStyle="rgba(240,243,250,.9)";ctx.fillRect(ax-15,ay-320,2.5,640);ctx.fillRect(ax+12.5,ay-320,2.5,640);
+        }
+        ctx.globalAlpha=1;
+      }
+    }
+    if(rd.k==="sweep"&&rd.t<rd.tel){ /* 160 degree wedge: fills in as the wind-up runs out */
+      var wp=rd.t/rd.tel,R=r+150;
+      ctx.fillStyle="rgba(240,243,250,"+(0.08+0.14*wp)+")";
+      ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,R,rd.a-1.396,rd.a+1.396);ctx.closePath();ctx.fill();
+      ctx.strokeStyle="rgba(240,243,250,"+(0.5+0.4*Math.abs(Math.sin(rd.t*16)))+")";ctx.lineWidth=3;
+      ctx.beginPath();ctx.arc(0,0,R,rd.a-1.396,rd.a+1.396);ctx.stroke();
+    }
+  }
+  ctx.save();
+  if(kn)ctx.translate(0,r*0.32);else if(rec)ctx.translate(0,r*0.12);
+  if(kn)ctx.scale(1,0.84);
+  /* body: seven stacked black bars, like redacted lines of text */
+  var wd=[0.62,0.8,1.0,1.1,1.0,0.82,0.56],bh=r*0.3,y0=-r*1.6;
+  for(var j=0;j<7;j++){
+    var bw=r*wd[j]*1.15,bx=-bw/2+Math.sin(e.ang*2+j*1.7)*(kn?0.5:2.2),by=y0+j*(bh+2);
+    ctx.fillStyle=cw;ctx.fillRect(bx,by,bw,bh);
+    ctx.strokeStyle="rgba(216,220,230,.55)";ctx.lineWidth=1.4;ctx.strokeRect(bx,by,bw,bh);
+  }
+  /* the pale eye-slit in the top bar; it narrows to a line while he recovers */
+  var ey=y0+bh*0.5,open=(kn||rec)?1.2:(rd?5.5:3.6);
+  ctx.fillStyle="#eef1f8";ctx.fillRect(-r*0.27,ey-open/2,r*0.54,open);
+  ctx.fillStyle="#0b0b0e";var px=Math.sin(e.ang*1.3)*r*0.12;ctx.fillRect(px-2,ey-open/2,4,open);
+  /* the ruler: a wide flat bar with tick marks; raised and extended for the sweep */
+  var idle=0.95+Math.sin(e.ang*3)*0.05,ra=idle,L=r*2.0;
+  if(rd&&rd.k==="sweep"){
+    var wp2=Math.min(1,rd.t/rd.tel);
+    if(rd.t<rd.tel){ra=idle+(rd.a-1.396-idle)*wp2;L=r*2.0+(r+150-r*2.0)*wp2;}
+    else{var q=Math.min(1,(rd.t-rd.tel)/rd.hit);ra=rd.a-1.396+2.792*q;L=r+150;}
+  }
+  ctx.save();ctx.translate(rd&&rd.k==="sweep"?0:r*0.55,rd&&rd.k==="sweep"?0:-r*0.3);ctx.rotate(ra);
+  ctx.fillStyle="#d9dce4";ctx.fillRect(r*0.35,-7,L-r*0.35,14);
+  ctx.strokeStyle="#0b0b0e";ctx.lineWidth=2;ctx.strokeRect(r*0.35,-7,L-r*0.35,14);
+  ctx.fillStyle="#0b0b0e";for(var tk=r*0.35+10;tk<L-4;tk+=14)ctx.fillRect(tk,-7,2,(Math.floor(tk/14)%2)?6:10);
+  ctx.restore();
+  ctx.restore();
+}
 function sumEndlineBlanks(e,n){ /* EXP29: the Endline summons Blanks (plan 4.2) */
   for(var i=0;i<n;i++){
     var b=mkFoeRaw("blank",e.x+rand(-140,140),e.y+rand(-140,140));
@@ -3529,6 +3683,7 @@ function sumEndlineBlanks(e,n){ /* EXP29: the Endline summons Blanks (plan 4.2) 
 }
 function drawBossBody(e,flash){
   var c=flash?"#fff":(e.bcol||"#3d2b5a"),tr=e.btrim||"#ffd700",r=e.r,t=e.wob;
+  if(e.shape==="redactor"){drawRedactorBody(e,flash);ctx.shadowBlur=0;return;} /* BATCH F */
   if(e.shape==="endline"){ /* EXP29: THE ENDLINE — armored serif-figure of huge white strokes on a black core */
     var kn=e.kneel>0;
     ctx.save();if(kn)ctx.translate(0,r*0.25);
@@ -3865,8 +4020,10 @@ function drawQuestTrackerRaw(){
   ornBar(x+2,y+24,222,6,Math.min(1,have/s.n),"#ffd700",3); /* B6C */
 }
 function drawCombo(){
-  if(!G||!G.comboN||G.comboN<2)return;var left=3-(G.t-G.comboT);if(left<=0)return;
-  var pct=Math.round((G.comboMul-1)*100),cx=W/2,cy=LAND?100:150,k=Math.min(1,left/3),sc=1+Math.max(0,.25-(G.t-G.comboT)*1.2);
+  if(!G||!G.comboN||G.comboN<2||G.paused)return; /* DEC27 FIX: never over the PAUSED menu */
+  var cel=G.t-G.comboT;if(!(cel>=0))return; /* DEC27 FIX: a combo timer ahead of the world clock is stale, not active */
+  var left=3-cel;if(left<=0)return;
+  var pct=Math.round((G.comboMul-1)*100),cx=W/2,cy=LAND?100:150,k=Math.min(1,left/3),sc=1+Math.max(0,Math.min(.25,.25-cel*1.2)); /* DEC27 FIX: capped, it used to reach x240 after a gate change */
   ctx.save();ctx.translate(cx,cy);ctx.scale(sc,sc);
   ctx.textAlign="center";ctx.textBaseline="middle";ctx.font=UF(20,true);ctx.lineJoin="round";
   ctx.strokeStyle="rgba(8,4,18,.95)";ctx.lineWidth=6;ctx.strokeText("COMBO x"+G.comboN,0,0);
@@ -3883,7 +4040,7 @@ function killEnemy(e){
     burst(e.x,e.y,"#2a2a70",10,90);
   }
   if(typeof PITY_N!=="undefined")PITY_N++; /* Q28-BAL: dry-kill streak */
-  G.comboN=(G.t-(G.comboT||-99)<3)?(G.comboN||0)+1:1;G.comboT=G.t;G.comboMul=1+Math.min(.5,G.comboN*.01); /* V28: chain kills inside 3s for up to +50% gold and XP */
+  var _cel=G.t-(G.comboT||-99);G.comboN=(_cel>=0&&_cel<3)?(G.comboN||0)+1:1;G.comboT=G.t;G.comboMul=1+Math.min(.5,G.comboN*.01); /* V28: chain kills inside 3s for up to +50% gold and XP */
   if(G.comboN%10===0&&G.comboN<=50)floatText(G.hero.x,G.hero.y-96,"COMBO x"+G.comboN,"#ffd24a");
   G.kills++;G.hitStop=Math.max(G.hitStop||0,e.boss?.12:.03);
   achCheck("kills",(SAVE.kills||0)+G.kills); /* BATCH 3 (B7) */
@@ -3957,6 +4114,7 @@ function startArrival(){
   G.descent={t:0,fed:false}; /* fed = at least one feather thrown this frame */
   G.spawnedFirst=false;G.spawnAcc=0;
   G.t=0;
+  G.comboN=0;G.comboT=-99;G.comboMul=1;G.potNoteT=0;if(G.hero)G.hero._dust=0; /* DEC27 FIX: the clock restarts here, so timers stamped with the old clock restart too */
   G.enemies.length=0;G.eBullets.length=0;if(G.ships)G.ships.length=0;
 }
 function beginDescent(){ /* hero walks into the portal → PREP (the run is banked) */
