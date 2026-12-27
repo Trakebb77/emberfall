@@ -5503,7 +5503,7 @@ function drawCorpses(){
 function drawEnemy(e){
   ctx.save();ctx.translate(e.x,e.y);
   var tt=G.t; /* GFX A: shared time base for flicker/animation */
-  var q28e=Q28_EN[e.type]; /* Q28: painted sprite for this foe, if ready */
+  var q28e=0; /* DEC26 REVERT: painted enemy sprites OFF - enemies stay the ORIGINAL vector style that fits the world (Commander verdict). Q28_EN stays embedded but inert. */
   if(e.warp>0){ctx.globalAlpha=Math.max(0.15,1-e.warp);e.warp=Math.max(0,e.warp-0.02);
     /* warp ring: a portal blooms where the foe materialises */
     ctx.strokeStyle="#5ad2ff";ctx.lineWidth=2.5;ctx.globalAlpha=e.warp*.9;
