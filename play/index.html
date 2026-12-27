@@ -456,6 +456,7 @@ function mqProgress(kind,amt){ /* kind: kill|killElite|collectToken|boss|depth *
   SAVE.mq.have+=amt;mqCheck();return true;
 }
 function collectTokenFor(m){ /* which token this main step wants */
+  if(!m)return null; /* DEC27 FIX: once the main quest is done, maybeDropToken passed null here and the TypeError killed the frame loop (game froze on the next kill) */
   if(m.g===2)return "verseShard";if(m.g===7)return "frozenRelic";if(m.g===8)return "verseShard";return null;}
 function mqCheck(){
   if(!mqGoalActive())return;
@@ -1015,7 +1016,10 @@ function rollNPCs(){ /* called from prepareGate after rollVillage: one spot each
         if(nx*nx+ny*ny<140*140){ok=false;break;}}
       t++;
     }
-    if(ok)G.npcs.push({id:id,x:x,y:y,r:18,t:0});
+    /* DEC27 FIX: never drop a villager silently. If 60 tries found no clean spot (crowded village), place
+       them on a ring around the well instead of leaving the quest giver missing from the gate. */
+    if(!ok){var ra=1.1+i*1.7;x=clamp(ACX+Math.cos(ra)*360,80,AW-80);y=clamp(ACY+Math.sin(ra)*300,80,AH-80);}
+    G.npcs.push({id:id,x:x,y:y,r:18,t:0});
   }
 }
 
@@ -1916,6 +1920,9 @@ function rollWeaponFam(it){
 function weaponClassLabel(c){return c==="melee"?"Warden":"Wraithlit";}
 function fixWeaponForClass(){
   var w=SAVE.gear&&SAVE.gear.weapon;
+  /* DEC27 FIX: no scythe anywhere. Old saves that still carry wkind "scythe" (worn or in the bag) become greataxes. */
+  if(w&&w.wkind==="scythe")w.wkind="greataxe";
+  if(SAVE.inv)for(var si=0;si<SAVE.inv.length;si++){var sw=SAVE.inv[si];if(sw&&sw.wkind==="scythe")sw.wkind="greataxe";}
   if(!w||!w.wclass||w.wclass===klassNow())return;
   if(SAVE.inv&&SAVE.inv.length<INV_MAX){SAVE.gear.weapon=null;SAVE.inv.push(w);if(typeof G!=="undefined"&&G)recomputeHero();saveWrite();}
 }
@@ -2466,80 +2473,33 @@ var SFX={
   buy:function(){tone(660,0.1,"sine",0.07);setTimeout(function(){tone(880,0.12,"sine",0.07);},90);},
   deny:function(){tone(160,0.15,"square",0.06,-60);},
   level:function(){tone(523,0.12,"sine",0.07);setTimeout(function(){tone(659,0.12,"sine",0.07);},100);setTimeout(function(){tone(784,0.18,"sine",0.07);},200);},
-  boss:function(){tone(98,0.5,"sawtooth",0.08,-40);setTimeout(function(){tone(78,0.6,"sawtooth",0.07,-30);},320);},
-  /* EXP30 ITEM 3: THE ENDLINE's own generated roar. A deep sawtooth pitch dive layered with a
-     slow sub-drone and a noisy formant flutter. ph===1 is the spawn/phase-1 roar; ph===2 is the
-     harsher phase-2 transition variant: higher entry, faster flutter, extra grit layer. */
+  boss:function(){tone(98,0.5,"sawtooth",0.045,-40);setTimeout(function(){tone(78,0.6,"sawtooth",0.04,-30);},320);}, /* DEC27 FIX: quieter boss sting */
+  /* EXP30 ITEM 3 / DEC27 FIX: THE ENDLINE's roar, one definition (three duplicates removed),
+     much quieter (0.045 / 0.055), mute-gated, and routed through one lowpass so the sawtooth
+     dive no longer spikes on phone speakers. Same character: pitch dive + sub + flutter. */
   bossRoar:function(ph){
-    if(!AC)return;
-    var t0=AC.currentTime,harsh=(ph===2),f0=harsh?200:150,f1=harsh?42:34,dur=harsh?1.5:1.2,vol=harsh?0.16:0.13;
+    if(!AC||sfxMuted())return;
+    var t0=AC.currentTime,harsh=(ph===2),f0=harsh?200:150,f1=harsh?42:34,dur=harsh?1.5:1.2,vol=harsh?0.055:0.045;
     try{
+      var lp=AC.createBiquadFilter();lp.type="lowpass";lp.frequency.value=1400;lp.Q.value=.6;
+      var master=AC.createGain();master.gain.setValueAtTime(1,t0);master.gain.setValueAtTime(1,t0+dur*.7);master.gain.linearRampToValueAtTime(0,t0+dur);
+      lp.connect(master);master.connect(AC.destination);
       var o=AC.createOscillator(),g=AC.createGain();
       o.type="sawtooth";o.frequency.setValueAtTime(f0,t0);o.frequency.exponentialRampToValueAtTime(f1,t0+dur*.9);
       g.gain.setValueAtTime(vol,t0);g.gain.exponentialRampToValueAtTime(.001,t0+dur);
-      o.connect(g);g.connect(AC.destination);o.start(t0);o.stop(t0+dur);
+      o.connect(g);g.connect(lp);o.start(t0);o.stop(t0+dur);
       var s=AC.createOscillator(),sg=AC.createGain(); /* slow sub-drone under the dive */
       s.type="sine";s.frequency.setValueAtTime(harsh?58:46,t0);s.frequency.linearRampToValueAtTime(harsh?38:30,t0+dur);
       sg.gain.setValueAtTime(vol*.8,t0);sg.gain.exponentialRampToValueAtTime(.001,t0+dur);
-      s.connect(sg);sg.connect(AC.destination);s.start(t0);s.stop(t0+dur);
+      s.connect(sg);sg.connect(lp);s.start(t0);s.stop(t0+dur);
       var fl=AC.createOscillator(),flg=AC.createGain(),flgn=AC.createGain(); /* flutter: tremolo on the dive */
       fl.type="square";fl.frequency.value=harsh?17:11;flgn.gain.value=vol*.5;
       fl.connect(flgn);flgn.connect(flg.gain);flg.gain.value=1;
-      o.connect(flg);flg.connect(AC.destination);fl.start(t0);fl.stop(t0+dur);
+      o.connect(flg);flg.connect(lp);fl.start(t0);fl.stop(t0+dur);
       if(harsh){var g2=AC.createOscillator(),g2g=AC.createGain(); /* extra grit: detuned raspy upper */
         g2.type="square";g2.frequency.setValueAtTime(310,t0);g2.frequency.exponentialRampToValueAtTime(96,t0+dur*.8);
-        g2g.gain.setValueAtTime(vol*.35,t0);g2g.gain.exponentialRampToValueAtTime(.001,t0+dur*.8);
-        g2.connect(g2g);g2g.connect(AC.destination);g2.start(t0);g2.stop(t0+dur);}
-    }catch(e){}
-  },
-  /* EXP30 ITEM 3: THE ENDLINE's own generated roar. A deep sawtooth pitch dive layered with a
-     slow sub-drone and a noisy formant flutter. ph===1 is the spawn/phase-1 roar; ph===2 is the
-     harsher phase-2 transition variant: higher entry, faster flutter, extra grit layer. */
-  bossRoar:function(ph){
-    if(!AC)return;
-    var t0=AC.currentTime,harsh=(ph===2),f0=harsh?200:150,f1=harsh?42:34,dur=harsh?1.5:1.2,vol=harsh?0.16:0.13;
-    try{
-      var o=AC.createOscillator(),g=AC.createGain();
-      o.type="sawtooth";o.frequency.setValueAtTime(f0,t0);o.frequency.exponentialRampToValueAtTime(f1,t0+dur*.9);
-      g.gain.setValueAtTime(vol,t0);g.gain.exponentialRampToValueAtTime(.001,t0+dur);
-      o.connect(g);g.connect(AC.destination);o.start(t0);o.stop(t0+dur);
-      var s=AC.createOscillator(),sg=AC.createGain(); /* slow sub-drone under the dive */
-      s.type="sine";s.frequency.setValueAtTime(harsh?58:46,t0);s.frequency.linearRampToValueAtTime(harsh?38:30,t0+dur);
-      sg.gain.setValueAtTime(vol*.8,t0);sg.gain.exponentialRampToValueAtTime(.001,t0+dur);
-      s.connect(sg);sg.connect(AC.destination);s.start(t0);s.stop(t0+dur);
-      var fl=AC.createOscillator(),flg=AC.createGain(),flgn=AC.createGain(); /* flutter: tremolo on the dive */
-      fl.type="square";fl.frequency.value=harsh?17:11;flgn.gain.value=vol*.5;
-      fl.connect(flgn);flgn.connect(flg.gain);flg.gain.value=1;
-      o.connect(flg);flg.connect(AC.destination);fl.start(t0);fl.stop(t0+dur);
-      if(harsh){var g2=AC.createOscillator(),g2g=AC.createGain(); /* extra grit: detuned raspy upper */
-        g2.type="square";g2.frequency.setValueAtTime(310,t0);g2.frequency.exponentialRampToValueAtTime(96,t0+dur*.8);
-        g2g.gain.setValueAtTime(vol*.35,t0);g2g.gain.exponentialRampToValueAtTime(.001,t0+dur*.8);
-        g2.connect(g2g);g2g.connect(AC.destination);g2.start(t0);g2.stop(t0+dur);}
-    }catch(e){}
-  },
-  /* EXP30 ITEM 3: THE ENDLINE's own generated roar. A deep sawtooth pitch dive layered with a
-     slow sub-drone and a noisy formant flutter. ph===1 is the spawn/phase-1 roar; ph===2 is the
-     harsher phase-2 transition variant: higher entry, faster flutter, extra grit layer. */
-  bossRoar:function(ph){
-    if(!AC)return;
-    var t0=AC.currentTime,harsh=(ph===2),f0=harsh?200:150,f1=harsh?42:34,dur=harsh?1.5:1.2,vol=harsh?0.16:0.13;
-    try{
-      var o=AC.createOscillator(),g=AC.createGain();
-      o.type="sawtooth";o.frequency.setValueAtTime(f0,t0);o.frequency.exponentialRampToValueAtTime(f1,t0+dur*.9);
-      g.gain.setValueAtTime(vol,t0);g.gain.exponentialRampToValueAtTime(.001,t0+dur);
-      o.connect(g);g.connect(AC.destination);o.start(t0);o.stop(t0+dur);
-      var s=AC.createOscillator(),sg=AC.createGain(); /* slow sub-drone under the dive */
-      s.type="sine";s.frequency.setValueAtTime(harsh?58:46,t0);s.frequency.linearRampToValueAtTime(harsh?38:30,t0+dur);
-      sg.gain.setValueAtTime(vol*.8,t0);sg.gain.exponentialRampToValueAtTime(.001,t0+dur);
-      s.connect(sg);sg.connect(AC.destination);s.start(t0);s.stop(t0+dur);
-      var fl=AC.createOscillator(),flg=AC.createGain(),flgn=AC.createGain(); /* flutter: tremolo on the dive */
-      fl.type="square";fl.frequency.value=harsh?17:11;flgn.gain.value=vol*.5;
-      fl.connect(flgn);flgn.connect(flg.gain);flg.gain.value=1;
-      o.connect(flg);flg.connect(AC.destination);fl.start(t0);fl.stop(t0+dur);
-      if(harsh){var g2=AC.createOscillator(),g2g=AC.createGain(); /* extra grit: detuned raspy upper */
-        g2.type="square";g2.frequency.setValueAtTime(310,t0);g2.frequency.exponentialRampToValueAtTime(96,t0+dur*.8);
-        g2g.gain.setValueAtTime(vol*.35,t0);g2g.gain.exponentialRampToValueAtTime(.001,t0+dur*.8);
-        g2.connect(g2g);g2g.connect(AC.destination);g2.start(t0);g2.stop(t0+dur);}
+        g2g.gain.setValueAtTime(vol*.3,t0);g2g.gain.exponentialRampToValueAtTime(.001,t0+dur*.8);
+        g2.connect(g2g);g2g.connect(lp);g2.start(t0);g2.stop(t0+dur);}
     }catch(e){}
   },
   pickup:function(){if(!sfxGate("pickup",40))return;tone(1100,0.06,"triangle",0.03,120);},
@@ -5860,22 +5820,10 @@ function drawHero(){
   /* BATCH 4 (D5): the worn gear paints over the skin — weapon shape, helm, chest, boots */
   drawGearLooks(tt);
   /* BATCH 4 (A1): the Warden Blade carries a visible greatsword, swept on a swing */
-  HA=null;
-  if(h.klass==="melee"&&!(s&&s.weapon)&&!(SAVE.gear&&SAVE.gear.weapon)){ /* DEC26: only when no skin/gear weapon is held; LEAD FIX: a big outlined blade that really sweeps toward the aim, not a small prop */
-    var wcol=dtCol(heroMeleeDtype()),sp=h.swingT>0?(0.18-h.swingT)/0.18:-1;
-    var wang=sp>=0?(h.face-1.35+sp*2.7):(-1.15+Math.sin(tt*1.8)*.05);
-    ctx.save();ctx.translate(2,2);ctx.rotate(wang);
-    ctx.lineCap="round";
-    ctx.strokeStyle="rgba(12,6,24,.9)";ctx.lineWidth=8;ctx.beginPath();ctx.moveTo(8,0);ctx.lineTo(50,0);ctx.stroke(); /* dark outline so it reads on the pale wing */
-    ctx.strokeStyle="#e8edf7";ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(10,0);ctx.lineTo(48,0);ctx.stroke(); /* steel */
-    ctx.strokeStyle=wcol;ctx.lineWidth=1.8;ctx.beginPath();ctx.moveTo(12,-1.6);ctx.lineTo(46,-1.6);ctx.stroke(); /* type-coloured edge */
-    ctx.fillStyle="rgba(12,6,24,.9)";ctx.beginPath();ctx.moveTo(50,-3.4);ctx.lineTo(58,0);ctx.lineTo(50,3.4);ctx.closePath();ctx.fill();
-    ctx.fillStyle="#e8edf7";ctx.beginPath();ctx.moveTo(49,-2.4);ctx.lineTo(55.5,0);ctx.lineTo(49,2.4);ctx.closePath();ctx.fill();
-    ctx.strokeStyle="rgba(12,6,24,.9)";ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(8,-8);ctx.lineTo(8,8);ctx.stroke();
-    ctx.strokeStyle="#c9a24a";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(8,-8);ctx.lineTo(8,8);ctx.stroke(); /* crossguard */
-    ctx.strokeStyle="#4a3524";ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(-4,0);ctx.lineTo(7,0);ctx.stroke(); /* grip */
-    ctx.restore();
+  if(h.klass==="melee"&&!(s&&s.weapon)&&!(SAVE.gear&&SAVE.gear.weapon)){ /* DEC27 FIX: the default Warden sword is HELD in the hand via drawHeld (same painter as worn weapons) instead of a loose blade floating beside the head that read as a scythe */
+    drawHeld("sword",dtCol(heroMeleeDtype()),tt,0,s,1.3);
   }
+  HA=null;
   if(h.leap)ctx.restore(); /* pops the leap-lift save above; the shadow/effects below stay on the ground */
   ctx.restore();
   /* VIS27: brighter cool rim light so the hero always lifts off the floor */
@@ -6296,6 +6244,8 @@ var HA=null; /* DEC26: live hero animation state, set by drawHero for the painte
 function drawHeld(kind,accent,tt,bob,s,scl){
   if(!kind)return;
   var a=HA,hx=-11.4,hy=5.2,ang=-0.35+Math.sin(tt*1.6)*0.04,sc=scl||1;
+  var isBow=(kind==="bow"); /* DEC27 FIX: the bow sat across the chest and hid the hero */
+  if(isBow){hx=-16.5;hy=3.5;ang=-0.12+Math.sin(tt*1.6)*0.03;sc=sc*0.72;}
   if(a){
     ang+=a.mv*a.st*0.14+a.kick*0.45;
     if(a.dash)ang-=0.55;
@@ -6305,11 +6255,12 @@ function drawHeld(kind,accent,tt,bob,s,scl){
     }
   }
   ctx.save();ctx.translate(hx,hy);ctx.rotate(ang);ctx.scale(sc*1.45,sc*1.45);ctx.translate(0,-8);
+  if(isBow)ctx.scale(-1,1); /* DEC27 FIX: the bow's curve points away from the body, so it sits beside the hero */
   ctx.shadowColor="rgba(0,0,0,.9)";ctx.shadowBlur=5;
   drawWeaponBody(kind,accent,tt,true);
   ctx.shadowBlur=0;
   ctx.restore();
-  glow(hx,hy-18,46,accent,.20);
+  glow(isBow?hx-10:hx,hy-18,isBow?30:46,accent,isBow?.12:.20);
   var rb=(s&&s.robe)||"#1f1333";
   ctx.save();ctx.lineCap="round";
   ctx.strokeStyle="rgba(8,6,12,.55)";ctx.lineWidth=4.8;ctx.beginPath();ctx.moveTo(-9.5,-8+bob);ctx.lineTo(hx,hy);ctx.stroke();
@@ -6428,7 +6379,7 @@ function drawWeaponBody(kind,accent,tt,raw){
     ctx.strokeStyle="rgba(235,235,245,.85)";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(1,-34);ctx.lineTo(-3,-4);ctx.lineTo(1,26);ctx.stroke();
     ctx.strokeStyle="#d8dee9";ctx.lineWidth=1.6;ctx.beginPath();ctx.moveTo(-3,-4);ctx.lineTo(18,-4);ctx.stroke();
     ctx.fillStyle=accent;ctx.beginPath();ctx.moveTo(22,-4);ctx.lineTo(16,-7);ctx.lineTo(16,-1);ctx.closePath();ctx.fill();
-  }else if(kind==="scythe"){
+  }else if(kind==="scythe"&&false){ /* DEC27: retired; sanitized to greataxe on load */
     /* DEC26: a real scythe: long haft, blade swept out from the top and curving back down to a point */
     ctx.lineCap="round";
     ctx.strokeStyle="rgba(8,6,12,.85)";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(0,17);ctx.lineTo(0,-34);ctx.stroke();
@@ -8517,7 +8468,10 @@ function drawGemIcon(x,y,r){
   ctx.fillStyle="rgba(255,255,255,.45)";ctx.beginPath();ctx.moveTo(x-r*.55,y-r);ctx.lineTo(x,y-r*.35);ctx.lineTo(x-r,y-r*.35);ctx.closePath();ctx.fill();
   ctx.strokeStyle="#1b6a8c";ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(x-r,y-r*.35);ctx.lineTo(x-r*.55,y-r);ctx.lineTo(x+r*.55,y-r);ctx.lineTo(x+r,y-r*.35);ctx.lineTo(x,y+r);ctx.closePath();ctx.stroke();ctx.restore();
 }
-function drawLobbyEmbers(){
+function drawLobbyEmbers(){ /* DEC27: ember glow + sparks reach every screen edge (was 0..W only = dark frame beside it) */
+  var _b=BLEEDING?null:bleedOn();drawLobbyEmbersRaw();bleedOff(_b);
+}
+function drawLobbyEmbersRaw(){
   var t=lobbyDrift;
   ctx.save();ctx.globalCompositeOperation="lighter";
   var fg=ctx.createLinearGradient(0,H-220,0,H);fg.addColorStop(0,"rgba(255,110,40,0)");fg.addColorStop(1,"rgba(255,110,40,.22)");
@@ -9570,6 +9524,28 @@ function charPrepBtnRects(){return [{x:W-16-230,y:8,w:230,h:TH()},{x:W-16-470,y:
 function charPrepBarPortRects(){ /* EXP30 BUG B: one row, no overlap with the bag list or each other */
   var gap=60,cw=120,cx=(W-cw*2-gap)/2;
   return {craft:{x:cx,y:H-92,w:cw,h:44},cont:{x:cx+cw+gap,y:H-92,w:cw+120,h:44}};}
+/* DEC27 PREP TITLE FIX: one geometry source for the PREP header text (title, sub line, bag counter).
+   The old centred title (~600px wide at W=1100) ran over CONTINUE (W-486..W-256) and the bag counter.
+   Now all three lines are left-aligned at x=258 (right of BACK) and sized to fit before CONTINUE.
+   Draw (drawCharLand), charBagCounterRect and the tests all read this. Returns text, fonts, baselines, boxes. */
+function prepTitleText(){return "PREP \u2014 GATE "+((G?G.act:1)+1)+" AWAITS";}
+function prepTitleLayout(title,sub,bag){
+  var th=TH(),x=258,A=charPrepBtnRects()[1].x-12-x,fs1=Math.round(26/scale),fsMin=Math.round(14/scale),w1,fs2,fs3,w2,w3;
+  ctx.font="bold "+fs1+"px Cinzel, Georgia, serif";w1=ctx.measureText(title).width;
+  while(fs1>fsMin&&w1>A){fs1--;ctx.font="bold "+fs1+"px Cinzel, Georgia, serif";w1=ctx.measureText(title).width;}
+  fs2=Math.round(11/scale);var s2=sub,s2min=Math.round(9.5/scale);
+  ctx.font=UF(11,false);w2=ctx.measureText(s2).width;
+  while(fs2>s2min&&w2>A){fs2--;ctx.font=fs2+"px "+UIFONT;w2=ctx.measureText(s2).width;}
+  if(w2>A){s2="Equip, socket and craft.";fs2=Math.round(11/scale);ctx.font=fs2+"px "+UIFONT;w2=ctx.measureText(s2).width;
+    while(fs2>s2min&&w2>A){fs2--;ctx.font=fs2+"px "+UIFONT;w2=ctx.measureText(s2).width;}}
+  fs3=Math.round(12/scale);var s3min=Math.round(10/scale);
+  ctx.font="bold "+fs3+"px "+UIFONT;w3=ctx.measureText(bag).width;
+  while(fs3>s3min&&w3>A){fs3--;ctx.font="bold "+fs3+"px "+UIFONT;w3=ctx.measureText(bag).width;}
+  var gap=4,total=fs1+gap+fs2+gap+fs3,y0=8+Math.max(0,(th-total)/2);
+  var b1=y0+fs1*0.85,b2=y0+fs1+gap+fs2*0.85,b3=y0+fs1+gap+fs2+gap+fs3*0.85;
+  return {x:x,A:A,title:title,sub:s2,bag:bag,fs1:fs1,fs2:fs2,fs3:fs3,b1:b1,b2:b2,b3:b3,
+    boxes:{title:{x:x,y:b1-fs1*0.8,w:w1,h:fs1*0.95},sub:{x:x,y:b2-fs2*0.8,w:w2,h:fs2*1.0},bag:{x:x,y:b3-fs3*0.8,w:w3,h:fs3*1.0}}};
+}
 function charBagCounterRect(txt){
   ctx.font=UF(12,true);
   var w=ctx.measureText(txt).width;
@@ -9578,14 +9554,17 @@ function charBagCounterRect(txt){
      free middle zone — the centered title starts well right of it on LAND (W>=1100), and
      CRAFT BENCH / CONTINUE are on the far right. Normal: right-aligned 250 from the edge,
      clear of the BACK button. box is the real text band (24px), used by draw + tests. */
-  if(CHAR.from==="prep")return {al:"left",tx:258,box:{x:258,y:8+th*0.62-12,w:w,h:24}};
+  if(CHAR.from==="prep"){var _pl=prepTitleLayout(prepTitleText(),"Equip, socket and craft. Continue when ready.",txt);return {al:"left",tx:_pl.x,ty:_pl.b3,fs:_pl.fs3,box:_pl.boxes.bag};} /* DEC27: third line under the left-aligned PREP title */
   return {al:"right",tx:W-16-250,box:{x:W-266-w,y:8+th*0.62-12,w:w,h:24}};
 }
 function drawCharLand(){
   var L=charLay(),s=skinById(SAVE.equipped),th=TH();
   drawBackground();
   if(CHAR.from==="prep"){ /* BATCH 2: PREP title bar — the next gate and a CRAFT BENCH door */
-    screenTitle("PREP \u2014 GATE "+((G?G.act:1)+1)+" AWAITS","Equip, socket and craft. Continue when ready.");
+    var _bagT="BAG "+SAVE.inv.length+"/"+INV_MAX+(CHAR.sel&&!SAVE.gear[CHAR.sel]?"  \u00b7  "+SLOT_LABEL[CHAR.sel]+" slot empty":"");
+    var _pl=prepTitleLayout(prepTitleText(),"Equip, socket and craft. Continue when ready.",_bagT);
+    ctx.textAlign="left";ctx.fillStyle="#e8dff5";ctx.font="bold "+_pl.fs1+"px Cinzel, Georgia, serif";ctx.fillText(_pl.title,_pl.x,_pl.b1);
+    ctx.fillStyle="#9d8fc4";ctx.font=_pl.fs2+"px "+UIFONT;ctx.fillText(_pl.sub,_pl.x,_pl.b2);
     var PB=charPrepBtnRects();
     mBtn(PB[0].x,PB[0].y,PB[0].w,PB[0].h,"CRAFT BENCH",{fill:"#6d28d9",size:14});
     mBtn(PB[1].x,PB[1].y,PB[1].w,PB[1].h,"CONTINUE \u25b6",{fill:"#2a6b3f",stroke:"#7aff9a",col:"#eafff0",size:14});
@@ -9597,7 +9576,7 @@ function drawCharLand(){
      every button; the normal layout keeps it right-aligned but clear of the BACK button. */
   var bagTxt="BAG "+SAVE.inv.length+"/"+INV_MAX+(CHAR.sel&&!SAVE.gear[CHAR.sel]?"  \u00b7  "+SLOT_LABEL[CHAR.sel]+" slot empty":"");
   var bcr=charBagCounterRect(bagTxt);
-  ctx.textAlign=bcr.al;ctx.fillStyle="#d8ccf0";ctx.font=UF(12,true);ctx.fillText(bagTxt,bcr.tx,8+th*0.62);
+  ctx.textAlign=bcr.al;ctx.fillStyle="#d8ccf0";ctx.font=bcr.fs?("bold "+bcr.fs+"px "+UIFONT):UF(12,true);ctx.fillText(bagTxt,bcr.tx,bcr.ty!==undefined?bcr.ty:8+th*0.62);
   var g0=ctx.createRadialGradient(L.hero.x,L.hero.y+50,10,L.hero.x,L.hero.y+50,150);g0.addColorStop(0,"rgba(255,215,0,.12)");g0.addColorStop(1,"rgba(255,215,0,0)");
   ctx.fillStyle=g0;ctx.fillRect(100,th+10,220,330);
   drawHeroPreview(L.hero.x,L.hero.y+54,s,1.7);
@@ -9820,7 +9799,7 @@ function drawShopSplit(){
 function drawShopLand(){
   drawBackground();
   /* BACK-ROW FIX: opaque bar behind the BACK button so background decor never shows through it */
-  var _br=backRect();ctx.fillStyle="rgba(8,5,17,.97)";ctx.fillRect(0,0,W,_br.y+_br.h+16);screenTitle("WARDROBE");drawBack("\u2190 BACK");hdrCur();
+  var _br=backRect();ctx.fillStyle="rgba(8,5,17,.97)";ctx.fillRect(-BLEED.l-1,-BLEED.t-1,W+BLEED.l+BLEED.r+2,_br.y+_br.h+17+BLEED.t);screenTitle("WARDROBE");drawBack("\u2190 BACK");hdrCur();
   drawShopSplit();
   if(SHOP.toast&&SHOP.toast.t>0){SHOP.toast.t-=1/60;ctx.globalAlpha=Math.min(1,SHOP.toast.t);
     textPlate(W/2-240,H-90,480,60);ctx.fillStyle="#ffd700";fitFont(SHOP.toast.txt,14,true,450);ctx.textAlign="center";ctx.fillText(SHOP.toast.txt,W/2,H-54);ctx.globalAlpha=1;}
@@ -10593,8 +10572,8 @@ function transitionTick(dt){
 function drawTransition(){
   if(TRANS.t<=0.01)return;
   var a=TRANS.t*TRANS.t*.55;
-  ctx.fillStyle="rgba(6,3,13,"+a+")";ctx.fillRect(0,0,W,H);
-  ctx.fillStyle="rgba(255,215,0,"+(TRANS.t*.10)+")";ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="rgba(6,3,13,"+a+")";fillScreen();
+  ctx.fillStyle="rgba(255,215,0,"+(TRANS.t*.10)+")";fillScreen();
   /* BATCH 5 (S4): slide — a soft gold light-streak sweeps right-to-left across the veil,
      so a menu swap reads as one motion (fade + sweep) instead of a hard cut. One gradient
      fill, only during the ~0.5s transition: no framebuffer readback, no per-frame cost. */
